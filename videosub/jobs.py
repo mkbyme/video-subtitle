@@ -1,6 +1,7 @@
 """Job nền: tiến độ, hủy, lỗi; và cách chạy lệnh con hủy được."""
 from __future__ import annotations
 
+import asyncio
 import atexit
 import logging
 import os
@@ -9,7 +10,7 @@ import subprocess
 import threading
 import uuid
 from collections import OrderedDict
-from typing import Any, Callable
+from typing import Any, Callable, Coroutine
 
 from . import config
 
@@ -81,6 +82,20 @@ def start(kind: str, fn: Callable[[Job], Any]) -> Job:
 
     threading.Thread(target=run, daemon=True, name=f"job-{kind}").start()
     return job
+
+
+def run_async(job: Job, main: Coroutine) -> Any:
+    """Chạy coroutine trong thread của job; hủy job thì request đang chờ cũng dừng ngay."""
+    async def watch() -> Any:
+        task = asyncio.ensure_future(main)
+        try:
+            while not (await asyncio.wait({task}, timeout=0.2))[0]:
+                job.check()
+            return task.result()
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+    return asyncio.run(watch())
 
 
 def get(job_id: str) -> Job | None:

@@ -10,8 +10,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = Path(os.environ.get("VIDEOSUB_DATA") or ROOT)  # nơi ghi dữ liệu; Docker đặt thành /data
-TRANSLATOR_DIR = ROOT / "subtitle-translator"
-TRANSLATOR_BUNDLE = os.environ.get("VIDEOSUB_TRANSLATOR", "")  # CLI đã gói thành một file (Docker)
 NAME_DIR = DATA / "name"
 STATIC_DIR = ROOT / "static"
 CACHE_DIR = DATA / ".cache"
@@ -32,7 +30,35 @@ Quy tắc:
 - Giữ nguyên các thẻ đánh dấu và số thứ tự trong yêu cầu. Mỗi dòng dịch riêng, không gộp, không bỏ dòng.
 - Chỉ trả về bản dịch, không giải thích hay ghi chú."""
 
+DEFAULT_SUGGEST_PROMPT = """Bạn trích xuất tên riêng từ phụ đề. Mỗi mục đầu vào có dạng:
+[số]
+Gốc: câu gốc
+Dịch: câu dịch
+
+Hãy tìm tên riêng trong câu gốc và cách gọi tương ứng đang dùng trong câu dịch. Mỗi tên một dòng, đúng dạng:
+LOẠI|tên gốc|tên dịch
+
+LOẠI là một trong:
+- NGƯỜI: tên người, họ, biệt danh
+- ĐỊA DANH: thành phố, núi, sông, quốc gia, nơi chốn có tên riêng
+- TỔ CHỨC: môn phái, triều đại, gia tộc, thế lực
+- DANH XƯNG: chức danh, tước hiệu gắn với nhân vật
+
+Ví dụ, với "Gốc: 李世民到长安了。" và "Dịch: Lý Thế Dân đến Trường An rồi." thì trả về:
+NGƯỜI|李世民|Lý Thế Dân
+ĐỊA DANH|长安|Trường An
+
+Quy tắc:
+- Chỉ chép phần tên. Tuyệt đối không chép cả câu thoại, ví dụ sai: NGƯỜI|李世民到长安了|Lý Thế Dân đến Trường An rồi
+- Không liệt kê từ thông thường, đại từ, động từ hay lời chào.
+- Chép chính xác từng chữ như trong câu gốc và câu dịch. Mỗi tên chỉ ghi một lần.
+- Không giải thích. Không có tên riêng nào thì để trống."""
+
 DEFAULTS = {
+    "method": "",                # "gtxFreeAPI" (Google miễn phí) hoặc "llm"; trống: xem settings()
+    "google_chunk_size": 500,    # ký tự mỗi request
+    "google_concurrent_lines": 100,
+    "google_delay_ms": 200,
     "base_url": "http://localhost:11434/v1",
     "model": "",
     "temperature": 0.3,
@@ -42,6 +68,7 @@ DEFAULTS = {
     "tts_workers": None,         # None: tự chọn, xem tts_plan
     "tts_cores": None,
     "system_prompt": DEFAULT_PROMPT,
+    "suggest_prompt": DEFAULT_SUGGEST_PROMPT,
     "source_lang": "auto",
     "target_lang": "vi",
 }
@@ -102,7 +129,14 @@ def _read() -> dict:
 
 def settings() -> dict:
     saved = _read()
-    return {k: saved.get(k, v) for k, v in DEFAULTS.items()}
+    values = {k: saved.get(k, v) for k, v in DEFAULTS.items()}
+    values["method"] = values["method"] or ("llm" if ai_configured(values) else "gtxFreeAPI")
+    return values
+
+
+def ai_configured(cfg: dict) -> bool:
+    """Server chỉ có một model (vLLM, llama.cpp) không cần tên model, nên base URL riêng cũng tính là đã cấu hình."""
+    return bool(cfg["model"].strip()) or cfg["base_url"].strip() != DEFAULTS["base_url"]
 
 
 def api_key() -> tuple[str, str]:
@@ -121,13 +155,15 @@ def public_settings() -> dict:
     workers, threads = tts_plan()
     return {**settings(), "cpus": cpus(), "tts_auto": _tts_auto(settings()["tts_cores"]),
             "tts_plan": {"workers": workers, "cores": workers + threads - 1}, "has_key": bool(key), "key_masked": masked, "key_source": source,
-            "default_prompt": DEFAULT_PROMPT}
+            "default_prompt": DEFAULT_PROMPT, "default_suggest_prompt": DEFAULT_SUGGEST_PROMPT}
 
 
 def save_settings(values: dict, key: str | None = None) -> None:
     """key=None: giữ key cũ; key="": xóa key đã lưu."""
     with _lock:
         data = {**_read(), **{k: v for k, v in values.items() if k in DEFAULTS}}
+        # Không lưu giá trị trùng mặc định, để bản sau đổi mặc định (nhất là prompt) thì máy cũ cũng nhận được.
+        data = {k: v for k, v in data.items() if k not in DEFAULTS or v != DEFAULTS[k]}
         if key is not None:
             data.pop("api_key", None)
             if key.strip():

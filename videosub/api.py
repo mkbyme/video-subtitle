@@ -97,20 +97,24 @@ class CueIn(BaseModel):
 
 @app.get("/api/state")
 def state() -> dict:
-    return {"translator_problem": translator.problem(),
-            "models": {m: model_check.available(m) for m in model_check.MODELS}}
+    return {"models": {m: model_check.available(m) for m in model_check.MODELS}}
 
 
 class SettingsIn(BaseModel):
+    method: Literal["gtxFreeAPI", "llm"] | None = None  # None: giữ cách đang dùng
     base_url: str = Field(max_length=2000)
     model: str = Field(max_length=300)
     temperature: float = Field(ge=0, le=2)
     timeout: int = Field(ge=5, le=1200)
     batch_size: int = Field(ge=1, le=200)
-    translate_concurrency: int = Field(1, ge=1, le=50)  # giới hạn trên là của CLI dịch
+    translate_concurrency: int = Field(1, ge=1, le=50)
+    google_chunk_size: int = Field(500, ge=50, le=20000)
+    google_concurrent_lines: int = Field(100, ge=1, le=1000)
+    google_delay_ms: int = Field(200, ge=0, le=60000)
     tts_workers: int | None = Field(None, ge=1, le=256)  # None: tự chọn
     tts_cores: int | None = Field(None, ge=1, le=256)
     system_prompt: str = Field(max_length=20000)
+    suggest_prompt: str = Field("", max_length=20000)  # trống: về mặc định
     source_lang: str = Field(pattern=LANG)
     target_lang: str = Field(pattern=LANG)
     api_key: str | None = None  # None: giữ key đang lưu; "": xóa
@@ -125,8 +129,11 @@ def get_settings() -> dict:
 def put_settings(body: SettingsIn) -> dict:
     llm.endpoint(body.base_url)
     values = body.model_dump(exclude={"api_key"}, exclude_unset=True)
-    if not values["system_prompt"].strip():
-        values["system_prompt"] = config.DEFAULT_PROMPT
+    for name in ("system_prompt", "suggest_prompt"):
+        if name in values and not values[name].strip():
+            values[name] = config.DEFAULTS[name]
+    if values.get("method", "") is None:
+        del values["method"]
     config.save_settings(values, body.api_key)
     return config.public_settings()
 
@@ -263,7 +270,7 @@ class SuggestIn(BaseModel):
 @app.post("/api/names-suggest")
 def names_suggest(body: SuggestIn) -> dict:
     cfg, key = config.settings(), config.api_key()[0]
-    return _started("suggest", lambda job: {"pairs": llm.suggest_names(job, body.pairs, cfg, key)})
+    return _started("suggest", lambda job: llm.suggest_names(job, body.pairs, cfg, key))
 
 
 # ── Video ────────────────────────────────────────────────────────────────────

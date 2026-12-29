@@ -1,3 +1,2 @@
 # Module nguồn mở và phiên bản đã kiểm thử: <thư mục> <repo> <commit>
-subtitle-translator https://github.com/rockbenben/subtitle-translator.git 3e9cc059b7ffc720c6706e62968abba957542afe
 VieNeu-TTS https://github.com/pnnbao97/VieNeu-TTS.git 63aead5deb7b21c1301c6e4dcd6be1edf19a1bbb

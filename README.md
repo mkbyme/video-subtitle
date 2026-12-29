@@ -27,7 +27,7 @@ curl -fsSL https://raw.githubusercontent.com/mkbyme/video-subtitle/main/install.
 Hoặc làm từng bước trong thư mục đã clone:
 
 ```bash
-bash setup.sh              # một lần: tải 2 module nguồn mở, tạo .venv, tải Node 24 vào .tools/ nếu máy chưa có, cài thư viện, tải model TTS
+bash setup.sh              # một lần: tải VieNeu-TTS, tạo .venv, cài thư viện, tải model TTS
 bash run.sh                # mở http://127.0.0.1:11080
 PORT=8080 bash run.sh      # đổi cổng
 ```
@@ -37,7 +37,7 @@ PORT=8080 bash run.sh      # đổi cổng
 
 ## Chạy bằng Docker
 
-Chỉ cần Docker, không phải cài Python, Node hay ffmpeg. Image có sẵn cho máy Intel/AMD và ARM (Mac M1 trở lên, Raspberry Pi 64-bit).
+Chỉ cần Docker, không phải cài Python hay ffmpeg. Image có sẵn cho máy Intel/AMD và ARM (Mac M1 trở lên, Raspberry Pi 64-bit).
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/mkbyme/video-subtitle/main/docker-compose.yaml
@@ -69,6 +69,18 @@ curl -fsSL https://raw.githubusercontent.com/mkbyme/video-subtitle/main/install.
 
 Script tự cài Ubuntu bên trong Termux (không cần root) rồi cài app. Sau đó mở http://127.0.0.1:11080 bằng trình duyệt trên máy. Cần Android 64-bit, khoảng 8 GB trống và nên có từ 6 GB RAM. Trên điện thoại hãy chọn model **v3 Nano**, vì v3 Turbo rất chậm và tốn RAM. Docker không chạy được trong Termux thông thường.
 
+**Termux không gọi được AI trên máy khác trong mạng** (báo "Không nối được tới http://192.168…", dù trình duyệt trên điện thoại vào được): chạy lệnh sau ở Termux thường, rồi chạy lại sau khi vào `proot-distro login ubuntu`:
+
+```bash
+curl -v -m 10 http://192.168.1.10:8085/v1/models      # thay bằng Base URL của bạn
+```
+
+- Cả hai nơi đều hết giờ: Android, VPN hoặc cài đặt của hãng máy có thể đang chặn riêng Termux. Xem quyền "Thiết bị ở gần" và quyền dùng Wi-Fi của Termux, rồi tắt thử VPN.
+- Chỉ Ubuntu bị: lỗi nằm ở Ubuntu trong Termux.
+- Có mã trả về (kể cả 401): mạng đã thông, hãy xem lại key, model và Timeout trong Cài đặt.
+
+Trong lúc chờ, chọn **Google miễn phí** ở Cài đặt > Cách dịch; cách này chỉ cần Internet.
+
 **iPhone, iPad, hoặc Android yếu:** iOS không chạy được app này hay Docker. Hãy chạy app trên máy tính hoặc server rồi mở bằng trình duyệt điện thoại:
 
 ```bash
@@ -80,18 +92,27 @@ Trên điện thoại cùng Wi-Fi, mở `http://<IP máy tính>:11080`; tên đ�
 
 ## Nguồn mở sử dụng
 
-App dựa trên hai dự án dưới đây. Mã nguồn của chúng không nằm trong repo này; `setup.sh` tải về thư mục gốc, đúng phiên bản đã kiểm thử.
-
 | Dự án | Dùng để | Giấy phép | Phiên bản |
 | --- | --- | --- | --- |
-| [rockbenben/subtitle-translator](https://github.com/rockbenben/subtitle-translator) | Dịch phụ đề (gọi qua CLI) | MIT | [`3e9cc05`](https://github.com/rockbenben/subtitle-translator/commit/3e9cc059b7ffc720c6706e62968abba957542afe) |
 | [pnnbao97/VieNeu-TTS](https://github.com/pnnbao97/VieNeu-TTS) | Đọc tiếng Việt (thư viện Python) | Apache 2.0 | [`63aead5`](https://github.com/pnnbao97/VieNeu-TTS/commit/63aead5deb7b21c1301c6e4dcd6be1edf19a1bbb) |
+
+`setup.sh` tải VieNeu-TTS về thư mục gốc, đúng phiên bản đã kiểm thử; mã nguồn của nó không nằm trong repo này. Phần dịch là code riêng của app, dựa theo cách làm của [rockbenben/subtitle-translator](https://github.com/rockbenben/subtitle-translator) ([giấy phép MIT](licenses/subtitle-translator.txt)). Máy đã cài bản cũ có thể xóa hai thư mục `subtitle-translator/` và `.tools/`, app không dùng nữa.
 
 Muốn dùng phiên bản khác: đổi mã commit trong `modules.txt`, xóa thư mục module rồi chạy lại `bash setup.sh`.
 
-## Cấu hình AI dịch
+## Cách dịch
 
-Nhập ở tab Cài đặt. Dùng được mọi API theo chuẩn OpenAI chat completions:
+Chọn ở tab Cài đặt > **Cách dịch**. Khi chưa khai báo AI, app tự dùng Google.
+
+**Google miễn phí** không cần key hay model, chỉ cần Internet. Nội dung phụ đề được gửi tới Google. Đây là cổng không chính thức nên có thể bị giới hạn hoặc ngừng bất cứ lúc nào. Tên trong bộ name được giữ đúng; nếu câu gốc không phải tiếng Trung, Nhật, Hàn thì hãy chọn ngôn ngữ nguồn thay vì để "Tự nhận".
+
+| Thông số | Mặc định | Ý nghĩa |
+| --- | --- | --- |
+| Chunk size | 500 | Số ký tự tối đa mỗi lần gọi |
+| Concurrent lines | 100 | Tổng số câu đang dịch cùng lúc; đặt 1 để gọi lần lượt |
+| Delay time (ms) | 200 | Thời gian nghỉ giữa hai lần gọi |
+
+**AI** dịch theo ngữ cảnh và theo prompt của bạn. Dùng được mọi API theo chuẩn OpenAI chat completions:
 
 | Dịch vụ | Base URL |
 | --- | --- |
@@ -117,7 +138,7 @@ Jin=Lý
 Tang=Đường
 ```
 
-Bấm **Quản lý name** để tạo và sửa (dạng bảng hoặc text), nhập từ file. Sau khi dịch, **AI gợi ý name từ bản dịch** nhờ AI rút ra các tên; bạn duyệt rồi mới lưu.
+Bấm **Quản lý name** để tạo và sửa (dạng bảng hoặc text), nhập từ file. Sau khi dịch, **AI gợi ý name từ bản dịch** nhờ AI rút ra tên người, địa danh, tổ chức và danh xưng; bạn duyệt rồi mới lưu. Tính năng này cần khai báo AI, kể cả khi dịch bằng Google. Prompt sửa được trong Cài đặt; dòng trông như câu thoại luôn bị loại, dù prompt viết thế nào.
 
 ## Khớp giọng đọc với video
 
@@ -133,7 +154,7 @@ File xuất ra nằm trong `output/`, không ghi đè file cũ.
 ## Lưu ý khi chạy local
 
 - Không có GPU NVIDIA thì TTS chạy bằng CPU: đo trên Ryzen 7 5825U, v3 Turbo render phụ đề mất khoảng 0,45 giây cho mỗi giây giọng đọc và dùng gần 4 core. v3 Nano nhẹ hơn nhưng kém hay hơn. Clip đã đọc được cache, nên sửa vài câu rồi tạo lại sẽ nhanh.
-- Render đọc nhiều câu song song, mặc định dùng nửa số CPU và tối đa 4 core. Đổi ở tab Cài đặt, nơi cũng chỉnh được số lượt gọi dịch cùng lúc. Ô để trống sẽ lấy biến môi trường `VIDEOSUB_TTS_CORES` và `VIDEOSUB_TTS_WORKERS` nếu có. Trên máy đo ở trên, 8 core không nhanh hơn 4 core đáng kể.
+- Render đọc nhiều câu song song, mặc định dùng nửa số CPU và tối đa 4 core. Đổi ở tab Cài đặt, nơi cũng chỉnh được số lượt gọi AI cùng lúc. Ô để trống sẽ lấy biến môi trường `VIDEOSUB_TTS_CORES` và `VIDEOSUB_TTS_WORKERS` nếu có. Trên máy đo ở trên, 8 core không nhanh hơn 4 core đáng kể.
 - Model TTS chiếm khoảng 1,5–2 GB RAM.
 - WAV và FLAC dài đúng từng mẫu so với video. MP3 và M4A có thể dài hơn vài chục mili giây do bộ mã hóa.
 - Mixer giảm noise và hạ âm nền, không tách lời thoại khỏi nhạc. Giọng gốc vẫn nghe nhỏ phía sau.
@@ -144,11 +165,13 @@ File xuất ra nằm trong `output/`, không ghi đè file cũ.
 
 ## Phát triển
 
-`.venv/bin/pytest` chạy toàn bộ test (gồm CLI dịch thật với server giả và ffmpeg thật).
+`.venv/bin/pytest` chạy toàn bộ test (phần dịch dùng server giả, ffmpeg chạy thật).
 
 ---
 
 # Yêu cầu xây dựng Web Tool dịch SRT, TTS tiếng Việt và Mixer âm thanh
+
+> Đây là yêu cầu ban đầu. Từ 12/2026, phần dịch được viết lại bằng Python và không còn dùng module `subtitle-translator`.
 
 Hãy xây dựng một ứng dụng web chạy bằng Python qua terminal (khởi chạy bằng `bash run.sh`, bên trong gọi `app.py`), tận dụng và tích hợp sẵn hai module đang có trong workspace hiện tại:
 - Thư mục gốc: `~/Desktop/temp/video-subtitle/`

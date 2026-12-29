@@ -51,18 +51,23 @@ function openTab(tab) {
 $$("nav button").forEach((b) => (b.onclick = () => openTab(b.dataset.tab)));
 
 // ── Cấu hình dịch ──
-const FIELDS = ["base_url", "model", "temperature", "timeout", "batch_size", "translate_concurrency", "tts_workers", "tts_cores", "system_prompt", "source_lang", "target_lang"];
-let defaultPrompt = "", settingsDirty = false;
+const FIELDS = ["method", "google_chunk_size", "google_concurrent_lines", "google_delay_ms", "suggest_prompt", "base_url", "model", "temperature", "timeout", "batch_size", "translate_concurrency", "tts_workers", "tts_cores", "system_prompt", "source_lang", "target_lang"];
+let defaultPrompt = "", defaultSuggest = "", settingsDirty = false;
 $("#view-settings").addEventListener("input", () => { settingsDirty = true; });
 $("#go-settings").onclick = () => openTab("settings");
+function showMethod() {
+  const ai = $("#set-method").value === "llm";
+  $$(".only-ai").forEach((x) => (x.hidden = !ai)); $$(".only-google").forEach((x) => (x.hidden = ai));
+}
+$("#set-method").addEventListener("change", showMethod);
 function showSettings(s) {
   for (const f of FIELDS) $(`#set-${f}`).value = s[f] ?? "";
-  settingsDirty = false;
+  settingsDirty = false; showMethod();
   $("#set-tts_workers").placeholder = `tự chọn (${s.tts_auto.workers})`; $("#set-tts_cores").placeholder = `tự chọn (${s.tts_auto.cores})`;
   $("#set-tts_cores").max = $("#set-tts_workers").max = s.cpus;
   $("#tts-plan").textContent = `Đang áp dụng: đọc ${s.tts_plan.workers} câu cùng lúc, tối đa ${s.tts_plan.cores}/${s.cpus} luồng CPU.`;
-  $("#ai-info").textContent = `Model: ${s.model || "chưa chọn"} · ${s.translate_concurrency} lượt gọi cùng lúc.`;
-  defaultPrompt = s.default_prompt;
+  $("#ai-info").textContent = s.method === "llm" ? `Dịch bằng AI, model: ${s.model || "mặc định của server"} · ${s.translate_concurrency} lượt gọi cùng lúc.` : "Dịch bằng Google miễn phí.";
+  defaultPrompt = s.default_prompt; defaultSuggest = s.default_suggest_prompt;
   $("#api-key").value = ""; $("#api-key").placeholder = s.has_key ? s.key_masked : "không bắt buộc với server local";
   $("#key-info").textContent = !s.has_key ? "Chưa có key" : s.key_source === "config" ? "Đang dùng key đã lưu. Nhập key mới để thay." : `Đang dùng key từ biến môi trường ${s.key_source}`;
   $("#clear-key").disabled = s.key_source !== "config";
@@ -82,6 +87,8 @@ action("#test-llm", "#llm-note", async () => {
   note("#llm-note", `Kết nối được (${r.ms} ms). Model trả lời: ${r.reply || "(trống)"}`);
 });
 $("#reset-prompt").onclick = () => { $("#set-system_prompt").value = defaultPrompt; note("#llm-note", "Đã đưa prompt về mặc định. Bấm Lưu cài đặt để giữ."); settingsDirty = true; };
+
+$("#reset-suggest").onclick = () => { $("#set-suggest_prompt").value = defaultSuggest; note("#llm-note", "Đã đưa prompt gợi ý name về mặc định. Bấm Lưu cài đặt để giữ."); settingsDirty = true; };
 
 // ── Bộ name ──
 const mapValue = () => $(".map-select").value;
@@ -108,7 +115,7 @@ $("#src-file").onchange = async (e) => {
   baseName = f.name.replace(/\.\w+$/, ""); $("#src-text").value = f.text; $("#src-info").textContent = f.name;
 };
 function translateNote(box, r) {
-  if (!r.partial) return note(box, `Đã dịch xong ${r.cues.length} câu, mốc thời gian giữ nguyên.`);
+  if (!r.partial) return note(box, [`Đã dịch xong ${r.cues.length} câu, mốc thời gian giữ nguyên.`, ...r.notes].join("\n"), r.notes.length ? "warn" : "");
   const at = r.untranslated.slice(0, 20).map((i) => (r.source || S.source)[i]?.index).join(", ");
   note(box, `Đã dịch xong nhưng có dòng giữ nguyên bản gốc${at ? ` (câu ${at}${r.untranslated.length > 20 ? "…" : ""})` : ""}. Bấm Dịch lần nữa để dịch tiếp phần thiếu.\n${r.notes.join("\n")}`, "warn");
 }
@@ -157,7 +164,7 @@ action("#suggest", "#suggest-note", async () => {
   const pairs = (S.plainPairs || S.source.map((c, i) => [c.text, S.cues[i].text])).filter(([a, b]) => a && b);
   const r = await runJob("#job-suggest", post("/api/names-suggest", { pairs }));
   if (!r) return;
-  if (!r.pairs.length) return note("#suggest-note", "AI không tìm thấy tên riêng nào.");
+  if (!r.pairs.length) return note("#suggest-note", r.rejected ? `AI không trả về tên riêng nào dùng được (đã loại ${r.rejected} dòng là câu thoại, từ thường hoặc sai dạng). Nếu bạn đã sửa prompt gợi ý name, hãy thử khôi phục mặc định trong Cài đặt.` : "AI không tìm thấy tên riêng nào.", r.rejected ? "warn" : "");
   const m = mapRef();
   await Names.open(m?.lang || $("#set-target_lang").value, m?.domain, r.pairs);
 });
@@ -422,7 +429,7 @@ for (const id of ["#tts-temp", "#max-speed"]) $(id).addEventListener("change", (
     showSettings(await api("GET", "/api/settings"));
     await Names.reload();
     const s = await api("GET", "/api/state");
-    const problems = [s.translator_problem && `Tab Dịch chưa dùng được. ${s.translator_problem}`, !s.models.v3turbo && "Model TTS v3 Turbo chưa tải. Chạy bash setup.sh, hoặc app sẽ tự tải khi mở tab TTS."].filter(Boolean);
+    const problems = [!s.models.v3turbo && "Model TTS v3 Turbo chưa tải. Chạy bash setup.sh, hoặc app sẽ tự tải khi mở tab TTS."].filter(Boolean);
     note("#banner", problems.join("\n"), "warn");
     cacheInfo();
   } catch (e) { note("#banner", e.message, "error"); }

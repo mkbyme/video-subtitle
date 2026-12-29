@@ -55,7 +55,7 @@ jobs:
       - name: Thư viện chạy được trên arm64
         run: |
           docker run --rm --platform linux/arm64 video-subtitle:arm64 sh -c \
-            'python -c "import vieneu, onnxruntime, videosub.api, vieneu_utils.phonemize_text" && ffmpeg -v error -version | head -1 && node -v'
+            'python -c "import vieneu, onnxruntime, videosub.api, vieneu_utils.phonemize_text" && ffmpeg -v error -version | head -1'
 
       - name: Đăng nhập GHCR
         if: github.event_name != 'pull_request'

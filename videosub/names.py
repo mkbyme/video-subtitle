@@ -44,6 +44,18 @@ def parse(text: str) -> tuple[list[tuple[str, str]], list[dict]]:
     return pairs, issues
 
 
+_WORD = r"[^\W\u2e80-\uffff]"  # chữ của ngôn ngữ viết có dấu cách; chữ Hán, kana, hangul không tính
+
+
+def pattern(keys: list[str], flags: int = 0) -> re.Pattern | None:
+    """Regex tìm các tên, tên dài trước. Tên chữ Latin chỉ khớp nguyên từ: "Jin" không khớp "Jinx" nhưng khớp "Jin来了"."""
+    def one(key: str) -> str:
+        left = f"(?<!{_WORD})" if re.match(_WORD, key[0]) else ""
+        right = f"(?!{_WORD})" if re.match(_WORD, key[-1]) else ""
+        return left + re.escape(key) + right
+    return re.compile("|".join(one(k) for k in sorted(keys, key=len, reverse=True)), flags) if keys else None
+
+
 def list_all() -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
     if config.NAME_DIR.is_dir():

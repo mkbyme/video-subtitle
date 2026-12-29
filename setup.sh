@@ -4,7 +4,6 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
-TOOLS="$ROOT/.tools"
 WITH_MODEL=1
 [ "${1:-}" = "--no-model" ] && WITH_MODEL=0
 
@@ -25,39 +24,6 @@ PY="${PYTHON:-python3}"
 [ -x .venv/bin/python ] || "$PY" -m venv .venv || die "Không tạo được venv. Thử: sudo apt install python3-venv"
 .venv/bin/python -m pip install -q --upgrade pip
 .venv/bin/python -m pip install -q -r requirements.txt -e ./VieNeu-TTS
-
-say "Node.js"
-node_ok() { "$1" -e 'process.exit(+process.versions.node.split(".")[0] >= 24 ? 0 : 1)' 2>/dev/null; }
-if command -v node >/dev/null && node_ok node; then
-  echo "Dùng Node của hệ thống: $(node -v)"
-elif [ -x "$TOOLS/node/bin/node" ] && node_ok "$TOOLS/node/bin/node"; then
-  echo "Đã có: $("$TOOLS/node/bin/node" -v)"
-else
-  case "$(uname -s)-$(uname -m)" in
-    Linux-x86_64) PLAT=linux-x64 ;;
-    Linux-aarch64) PLAT=linux-arm64 ;;
-    Darwin-arm64) PLAT=darwin-arm64 ;;
-    Darwin-x86_64) PLAT=darwin-x64 ;;
-    *) die "Chưa hỗ trợ tự tải Node cho máy này; hãy tự cài Node >= 24" ;;
-  esac
-  BASE=https://nodejs.org/dist/latest-v24.x
-  TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
-  curl -fsSL "$BASE/SHASUMS256.txt" -o "$TMP/sums"
-  LINE="$(grep -E "node-v[0-9.]+-$PLAT\.tar\.gz$" "$TMP/sums")" || die "Không thấy bản Node cho $PLAT"
-  FILE="${LINE##* }"
-  echo "Tải $FILE"
-  curl -fL --progress-bar "$BASE/$FILE" -o "$TMP/$FILE"
-  if command -v sha256sum >/dev/null; then SUM="$(sha256sum "$TMP/$FILE")"; else SUM="$(shasum -a 256 "$TMP/$FILE")"; fi
-  [ "${SUM%% *}" = "${LINE%% *}" ] || die "Checksum của Node không khớp, dừng lại"
-  mkdir -p "$TMP/node" && tar -xzf "$TMP/$FILE" -C "$TMP/node" --strip-components=1
-  mkdir -p "$TOOLS" && rm -rf "$TOOLS/node" && mv "$TMP/node" "$TOOLS/node"
-fi
-if ! { command -v node >/dev/null && node_ok node; }; then export PATH="$TOOLS/node/bin:$PATH"; fi
-
-say "Dependencies của subtitle-translator"
-YARN="$TOOLS/yarn/node_modules/.bin/yarn"
-[ -x "$YARN" ] || npm install --silent --no-fund --no-audit --prefix "$TOOLS/yarn" yarn@1.22.22
-(cd subtitle-translator && "$YARN" install --frozen-lockfile --non-interactive --silent)
 
 if [ "$WITH_MODEL" = 1 ]; then
   say "Model VieNeu-TTS v3 Turbo (lần đầu tải khá lâu)"

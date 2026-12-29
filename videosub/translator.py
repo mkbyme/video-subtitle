@@ -1,101 +1,376 @@
-"""Dịch qua CLI của subtitle-translator (method `llm`)."""
+"""Dịch phụ đề qua Google miễn phí hoặc endpoint OpenAI-compatible.
+
+Cách gọi Google (translateHtml) và cách đánh dấu lô [TRANSLATE_N] dựa theo rockbenben/subtitle-translator
+(MIT, xem licenses/subtitle-translator.txt). Chỉ chữ của câu được gửi đi; index và mốc thời gian ở lại đây."""
 from __future__ import annotations
 
+import asyncio
+import hashlib
+import html
 import json
-import os
 import re
-import shutil
-import subprocess
-import tempfile
-from pathlib import Path
+import sqlite3
+from typing import Awaitable, Callable, Iterable
 
-from . import config, srt
-from .jobs import Job, UserError, run_process
-from .llm import endpoint
+import httpx
 
-_PROGRESS = re.compile(r"^(\d+)/(\d+)$")
+from . import config, llm, names, srt
+from .jobs import Job, UserError, run_async
+from .llm import ApiError
+
+GOOGLE_URL = "https://translate-pa.googleapis.com/v1/translateHtml"
+# Key công khai nằm trong widget dịch trang web của Google, không phải key của ai.
+GOOGLE_KEY = "AIzaSyATBXajvzQLTDHEQbcpq0Ihe0vWDHmO520"
+GOOGLE_LANG = {"zh": "zh-CN", "zh-hant": "zh-TW"}
+GOOGLE_TIMEOUT = 30
+LANG_NAMES = {"zh": "Simplified Chinese", "zh-hant": "Traditional Chinese", "en": "English", "ja": "Japanese", "ko": "Korean",
+              "th": "Thai", "fr": "French", "de": "German", "es": "Spanish", "ru": "Russian", "vi": "Vietnamese"}
+
+RETRIES = 4            # số lần gọi lại khi gặp 429 hoặc 5xx
+BACKOFF = 2.0          # giây; gấp đôi sau mỗi lần
+MAX_WAIT = 120         # Retry-After dài hơn mức này nghĩa là đã hết hạn mức
+CONTEXT = 3            # số câu lân cận gửi kèm mỗi phía
+
+Ask = Callable[[list[int]], Awaitable[dict[int, str]]]
 
 
-def find_node() -> str | None:
-    local = config.ROOT / ".tools/node/bin/node"
-    for node in (shutil.which("node"), str(local) if local.exists() else None):
-        if node:
+class _Stop(Exception):
+    """Gọi tiếp cũng vô ích (sai key, sai địa chỉ, hết hạn mức): dừng cả lượt dịch."""
+
+
+class _Cache:
+    """Bản dịch từng câu, để lần chạy sau chỉ dịch phần thiếu."""
+
+    def __init__(self) -> None:
+        path = config.CACHE_DIR / "translate.db"
+        try:
+            self._open(path)
+        except sqlite3.DatabaseError:  # file hỏng: cache mất cũng không sao
+            path.unlink(missing_ok=True)
+            self._open(path)
+
+    def _open(self, path) -> None:
+        self.db = sqlite3.connect(path, timeout=10)
+        self.db.execute("CREATE TABLE IF NOT EXISTS lines (key TEXT PRIMARY KEY, text TEXT NOT NULL)")
+
+    def get(self, key: str) -> str | None:
+        row = self.db.execute("SELECT text FROM lines WHERE key = ?", (key,)).fetchone()
+        return row[0] if row else None
+
+    def put(self, items: Iterable[tuple[str, str]]) -> None:
+        with self.db:
+            self.db.executemany("INSERT OR REPLACE INTO lines VALUES (?, ?)", items)
+
+
+class _Run:
+    """Một lượt dịch: kết quả, tiến độ, thử lại và tạm dừng chung khi bị giới hạn lượt gọi."""
+
+    def __init__(self, job: Job, total: int, save: Callable[[dict[int, str]], None]):
+        self.job, self.total, self.save = job, total, save
+        self.done: dict[int, str] = {}
+        self.failed: set[int] = set()
+        self.notes: list[str] = []
+        self.answered = False  # đã có câu nào được dịch trong lượt này chưa
+        self.strikes = 0       # số lần hỏng khi chưa có câu nào được dịch
+        self.resume_at = 0.0
+
+    def progress(self) -> None:
+        n = len(self.done) + len(self.failed)
+        self.job.update(n / self.total, f"Đang dịch {n}/{self.total} câu")
+
+    def note(self, message: str) -> None:
+        if message not in self.notes and len(self.notes) < 5:
+            self.notes.append(message)
+
+    async def call(self, send: Callable[[], Awaitable[dict[int, str]]]) -> dict[int, str]:
+        loop = asyncio.get_running_loop()
+        for attempt in range(RETRIES + 1):
+            while (wait := self.resume_at - loop.time()) > 0:
+                await asyncio.sleep(wait)
             try:
-                v = subprocess.run([node, "-v"], capture_output=True, text=True, timeout=10).stdout
-                if int(v.lstrip("v").split(".")[0]) >= 24:
-                    return node
-            except (OSError, ValueError, subprocess.SubprocessError):
-                pass
-    return None
+                return await send()
+            except ApiError as e:
+                out_of_quota = e.retry_after is not None and e.retry_after > MAX_WAIT
+                if e.status in (401, 403, 404) or out_of_quota or (e.kind == "connect" and not self.answered):
+                    raise _Stop(str(e)) from None
+                again = e.status == 429 or e.status >= 500 or e.kind == "connect"
+                if not again or attempt == RETRIES:
+                    raise
+                delay = e.retry_after if e.retry_after is not None else BACKOFF * 2 ** attempt
+                if e.status == 429:
+                    self.resume_at = max(self.resume_at, loop.time() + delay)
+                    self.job.update(message="Bị giới hạn lượt gọi, đang chờ…")
+                else:
+                    await asyncio.sleep(delay)
+        raise AssertionError("không tới được đây")
+
+    async def batch(self, ids: list[int], ask: Ask, last: bool = False) -> None:
+        """Dịch một lô. Câu thiếu được gửi lại theo lô nhỏ dần, tới từng câu."""
+        split = True
+        try:
+            got = await self.call(lambda: ask(ids))
+        except ApiError as e:
+            self.note(str(e))
+            got = {}
+            # Lô nhỏ hơn chỉ cứu được khi chính nội dung gây lỗi (quá dài, bị bộ lọc chặn, trả sai dạng).
+            split = e.kind == "format" or 400 <= e.status < 500 and e.status != 429
+            if not self.answered and not split:
+                self.strikes += 1
+        if got:
+            self.answered = True
+            self.done.update(got)
+            self.save(got)
+        elif not self.answered:
+            self.strikes += 1
+            if self.strikes >= 4:
+                raise _Stop(self.notes[-1] if self.notes else "Model không trả lời đúng dạng yêu cầu. Hãy thử model khác hoặc khôi phục prompt mặc định.")
+        missing = [i for i in ids if i not in got]
+        if missing and split and not (len(ids) == 1 and last):
+            half = len(missing) // 2 if len(missing) == len(ids) else 0
+            for part in filter(None, (missing[:half], missing[half:])):
+                await self.batch(part, ask, last=len(ids) == 1)
+        else:
+            self.failed.update(missing)
+        self.progress()
 
 
-def problem() -> str:
-    if not find_node():
-        return "Thiếu Node.js >= 24. Chạy: bash setup.sh"
-    if not config.TRANSLATOR_BUNDLE and not (config.TRANSLATOR_DIR / "node_modules/.bin/tsx").exists():
-        return "subtitle-translator chưa cài dependencies. Chạy: bash setup.sh"
-    return ""
+async def _gather(tasks: Iterable[Awaitable]) -> None:
+    """Một việc lỗi thì hủy các việc còn lại."""
+    running = [asyncio.ensure_future(t) for t in tasks]
+    try:
+        await asyncio.gather(*running)
+    finally:
+        for t in running:
+            t.cancel()
+        await asyncio.gather(*running, return_exceptions=True)
 
+
+# ── Google ──────────────────────────────────────────────────────────────────
+
+def _guess_lang(texts: list[str]) -> str:
+    """Đoán nguồn từ loại chữ. Trống: không đoán được."""
+    text = "".join(texts)
+    if re.search(r"[\u3040-\u30ff]", text):
+        return "ja"
+    if re.search(r"[\uac00-\ud7af]", text):
+        return "ko"
+    return "zh" if re.search(r"[\u3400-\u9fff]", text) else ""
+
+
+def _chunks(texts: list[str], todo: list[int], size: int) -> list[list[int]]:
+    out: list[list[int]] = []
+    used = 0
+    for i in todo:
+        if not out or used + len(texts[i]) > size:
+            out.append([])
+            used = 0
+        out[-1].append(i)
+        used += len(texts[i])
+    return out
+
+
+_FORMAT = r"</?(?:i|b|u|s|font)\b[^<>]*>|\{\\[^{}]*\}"  # thẻ của phụ đề: <i>, <font …>, {\an8}
+_EDGE_FORMAT = re.compile(rf"((?:{_FORMAT}|\s)*)(.*?)((?:{_FORMAT}|\s)*)", re.S | re.I)
+_INNER_TAG = re.compile(r"(</?(?:i|b|u|s|font)\b[^<>]*>)", re.I)
+
+
+def _split_format(line: str) -> tuple[str, str, str]:
+    """(thẻ đầu dòng, phần cần dịch, thẻ cuối dòng). Thẻ mở/đóng cặp với thẻ nằm giữa dòng thì để lại trong phần cần dịch."""
+    head, body, tail = _EDGE_FORMAT.fullmatch(line).groups()
+    def surplus() -> int:
+        tags = _INNER_TAG.findall(body)
+        return len(tags) - 2 * sum(t.startswith("</") for t in tags)
+    while surplus() > 0 and (m := re.match(r"\s*</[^<>]*>", tail)):
+        body, tail = body + m[0], tail[m.end():]
+    while surplus() < 0 and (m := re.search(r"<[^/<>][^<>]*>\s*$", head)):
+        body, head = m[0] + body, head[:m.start()]
+    return head, body, tail
+
+
+def _to_html(text: str, finder: re.Pattern | None, glossary: dict[str, str]) -> str:
+    """Tên trong bảng được thay sẵn và đánh dấu "không dịch"; để trần thì Google sửa cả tên (Trương Tam -> Trương Tâm)."""
+    def plain(s: str) -> str:
+        out, at = [], 0
+        for m in finder.finditer(s) if finder else ():
+            out += [html.escape(s[at:m.start()], quote=False), f'<span translate="no">{html.escape(glossary[m[0]], quote=False)}</span>']
+            at = m.end()
+        return "".join(out) + html.escape(s[at:], quote=False)
+    return "".join(s if n % 2 else plain(s) for n, s in enumerate(_INNER_TAG.split(text)))
+
+
+def _from_html(text: str) -> str:
+    text = re.sub(r"</span>\s+(?=[,.!?…:;])", "", text)  # Google chèn dấu cách giữa tên và dấu câu
+    return html.unescape(re.sub(r"</?span\b[^>]*>", "", text)).strip()
+
+
+async def _google(run: _Run, client: httpx.AsyncClient, texts: list[str], todo: list[int], source: str, cfg: dict,
+                  finder: re.Pattern | None, glossary: dict[str, str]) -> None:
+    langs = [GOOGLE_LANG.get(x, x) for x in (source, cfg["target_lang"])]
+
+    async def ask(ids: list[int]) -> dict[int, str]:
+        # Google gộp dấu xuống dòng thành dấu cách, nên mỗi dòng là một phần tử riêng.
+        # Thẻ ở đầu và cuối dòng giữ lại đây, vì <i> thường mở ở dòng này và đóng ở dòng sau.
+        parts = [(i, _split_format(line)) for i in ids for line in texts[i].splitlines() if line.strip()]
+        lines = [_to_html(body, finder, glossary) for _, (_, body, _) in parts if body]
+        if not lines:
+            return {i: texts[i] for i in ids}
+        r = await llm.post(client, GOOGLE_URL, timeout=GOOGLE_TIMEOUT, hint="Hãy kiểm tra kết nối Internet.",
+                           headers={"X-Goog-API-Key": GOOGLE_KEY, "Content-Type": "application/json+protobuf"},
+                           content=json.dumps([[lines, *langs], "te_lib"]))
+        try:
+            reply = r.json()[0]
+            ok = isinstance(reply, list) and len(reply) == len(lines) and all(isinstance(t, str) for t in reply)
+        except (ValueError, LookupError, TypeError):
+            ok = False
+        if not ok:
+            raise ApiError("Google trả về dữ liệu thiếu hoặc sai dạng.", "format")
+        got: dict[int, list[str]] = {i: [] for i in ids}
+        empty, answers = set(), iter(reply)
+        for i, (head, body, tail) in parts:
+            text = _from_html(next(answers)) if body else ""
+            if body and not text:
+                empty.add(i)
+            got[i].append(f"{head}{text}{tail}".strip())
+        return {i: "\n".join(t) for i, t in got.items() if i not in empty}
+
+    limit, delay = cfg["google_concurrent_lines"], cfg["google_delay_ms"] / 1000
+    room = asyncio.Condition()
+    active = waiting = 0
+
+    async def one(ids: list[int]) -> None:
+        nonlocal active, waiting
+        waiting += 1
+        async with room:
+            await room.wait_for(lambda: not active or active + len(ids) <= limit)
+            active += len(ids)
+        waiting -= 1
+        await run.batch(ids, ask)
+        if waiting and delay:
+            await asyncio.sleep(delay)
+        async with room:
+            active -= len(ids)
+            room.notify_all()
+
+    await _gather(one(ids) for ids in _chunks(texts, todo, cfg["google_chunk_size"]))
+
+
+# ── AI ──────────────────────────────────────────────────────────────────────
+
+_TAG = re.compile(r"\[TRANSLATE_(\d+)\]((?:(?!\[TRANSLATE_\d).)*?)\[/\w*?_\1\]", re.S | re.I)
+_ANY_TAG = re.compile(r"\[/?(?:TRANSLATE_\d+|CONTEXT)\]", re.I)
+
+
+def _parse_reply(reply: str, count: int) -> dict[int, str]:
+    """Số thứ tự (từ 1) -> bản dịch. Thẻ trùng, trống hoặc thiếu thẻ đóng thì bỏ để dịch lại."""
+    got: dict[int, str] = {}
+    bad: set[int] = set()
+    for m in _TAG.finditer(reply):
+        n, text = int(m[1]), m[2].strip()
+        if n in got or not text:
+            bad.add(n)
+            if not text:
+                bad.add(n - 1)  # câu trống thường do model gộp nó vào câu ngay trước
+        got[n] = text
+    if count == 1 and not got and not _ANY_TAG.search(reply):
+        got[1] = reply.strip()  # model nhỏ hay quên thẻ khi chỉ có một câu
+    return {n: t for n, t in got.items() if 1 <= n <= count and t and (n not in bad or count == 1)}
+
+
+async def _ai(run: _Run, client: httpx.AsyncClient, texts: list[str], todo: list[int], cfg: dict, key: str,
+              used: list[dict[str, str]]) -> None:
+    source, target = (LANG_NAMES.get(cfg[k], cfg[k]) for k in ("source_lang", "target_lang"))
+    task = f"Translate the subtitles below {'' if cfg['source_lang'] == 'auto' else f'from {source} '}into {target}."
+
+    async def send(ids: list[int], strict: bool = False) -> dict[int, str]:
+        def quote(i: int) -> str:
+            return _ANY_TAG.sub("", texts[i])
+        terms = {k: v for i in ids for k, v in used[i].items()}
+        parts = [task, "Each subtitle is wrapped in [TRANSLATE_N] and [/TRANSLATE_N]. Return every subtitle wrapped in the same "
+                       "tags with the same number N, one by one. Do not merge, skip or add subtitles, and keep line breaks."]
+        if terms:
+            parts.append(("Your previous translation ignored this glossary. Every name below MUST appear exactly as given:\n" if strict
+                          else "Glossary, always use these translations:\n") + "\n".join(f"{k} = {v}" for k, v in terms.items()))
+        near = [*range(max(0, ids[0] - CONTEXT), ids[0]), *range(ids[-1] + 1, min(len(texts), ids[-1] + 1 + CONTEXT))]
+        if near:
+            parts.append("Nearby subtitles, for context only, do not translate them:\n[CONTEXT]\n" + "\n".join(map(quote, near)) + "\n[/CONTEXT]")
+        parts.append("\n".join(f"[TRANSLATE_{n}]{quote(i)}[/TRANSLATE_{n}]" for n, i in enumerate(ids, 1)))
+        reply = await llm.chat(client, [{"role": "system", "content": cfg["system_prompt"]},
+                                        {"role": "user", "content": "\n\n".join(parts)}], cfg, key)
+        return {ids[n - 1]: t for n, t in _parse_reply(llm.strip_thinking(reply), len(ids)).items()}
+
+    def broken(i: int, text: str) -> bool:
+        return any(v.casefold() not in text.casefold() for v in used[i].values())
+
+    async def ask(ids: list[int]) -> dict[int, str]:
+        got = await send(ids)
+        if wrong := [i for i, t in got.items() if broken(i, t)]:
+            try:
+                again = await run.call(lambda: send(sorted(wrong), strict=True))
+            except ApiError:
+                again = {}  # giữ bản dịch đầu: sai name vẫn hơn không dịch
+            got.update({i: t for i, t in again.items() if not broken(i, t)})
+        return got
+
+    gate = asyncio.Semaphore(cfg["translate_concurrency"])
+
+    async def one(ids: list[int]) -> None:
+        async with gate:
+            await run.batch(ids, ask)
+
+    size = cfg["batch_size"]
+    await _gather(one(todo[i:i + size]) for i in range(0, len(todo), size))
+
+
+# ── Điểm vào ────────────────────────────────────────────────────────────────
 
 def translate(job: Job, cues: list[srt.Cue], cfg: dict, key: str, terms: list[tuple[str, str]],
               *, use_cache: bool = True) -> dict:
-    if msg := problem():
-        raise UserError(msg)
-    # Câu trống không gửi đi: CLI bỏ qua chúng, và số câu phải khớp lại khi đọc kết quả.
-    todo = [c for c in cues if c.text.strip()]
-    if not todo:
+    filled = [i for i, c in enumerate(cues) if c.text.strip()]
+    if not filled:
         raise UserError("Không có nội dung để dịch.")
-    lang = cfg["target_lang"]
-    payload = {
-        "translationMethod": "llm",
-        "targetLanguages": [lang],
-        "translationConfigs": {"llm": {
-            "url": endpoint(cfg["base_url"]), "apiKey": key, "model": cfg["model"].strip(),
-            "temperature": cfg["temperature"], "contextWindow": cfg["batch_size"],
-            "contextBatchSize": cfg["translate_concurrency"]}},
-        "systemPrompt": cfg["system_prompt"],
-        "requestTimeoutSec": cfg["timeout"],
-        "glossaryEnabled": bool(terms),
-        "activeGlossaryPresetId": "map",
-        "glossaryPresets": [{"id": "map", "name": "map", "terms": [
-            {"source": k, "target": v, "targetLang": lang} for k, v in terms]}],
-    }
-    job.update(0, "Đang khởi động bộ dịch…")
-    # mkdtemp tạo thư mục 0700, nên file chứa key không ai khác đọc được.
-    with tempfile.TemporaryDirectory(prefix="videosub-") as tmp:
-        settings = Path(tmp, "settings.json")
-        settings.touch(0o600)
-        settings.write_text(json.dumps(payload), encoding="utf-8")
-        # Đánh số lại 1..n cho CLI; index gốc được gắn lại từ `todo` ở dưới.
-        Path(tmp, "in.srt").write_text(
-            srt.dump([srt.Cue(i, c.start, c.end, c.text) for i, c in enumerate(todo, 1)]), encoding="utf-8")
-        cli = [config.TRANSLATOR_BUNDLE] if config.TRANSLATOR_BUNDLE else [
-            str(config.TRANSLATOR_DIR / "node_modules/tsx/dist/cli.mjs"), "scripts/cli.ts"]
-        cmd = [find_node() or "node", *cli, "-i", f"{tmp}/in.srt", "-m", "llm", "-f", cfg["source_lang"], "-t", lang, "-o", f"{tmp}/out",
-               "-s", str(settings)]
-        cmd += ["--cache-file", str(config.CACHE_DIR / "translate-cache.json")] if use_cache else ["--no-cache"]
-        notes: list[str] = []
+    google, source, target = cfg["method"] != "llm", cfg["source_lang"], cfg["target_lang"]
+    if source == target:
+        raise UserError("Ngôn ngữ nguồn và đích đang giống nhau.")
+    url = "" if google else llm.endpoint(cfg["base_url"])
+    texts = [cues[i].text for i in filled]
+    glossary, finder, notes = dict(terms), names.pattern([k for k, _ in terms]), []
 
-        def on_output(line: str) -> None:
-            if m := _PROGRESS.match(line):
-                done, total = int(m[1]), max(1, int(m[2]))
-                job.update(done / total, f"Đang dịch {done}/{total} dòng")
-            elif line.startswith(("⚠", "last error", "✖", "error", "fatal")):
-                notes.append(config.redact(line, key))
-            elif line.startswith("rate-limited"):
-                job.update(message="Bị giới hạn lượt gọi, đang chờ…")
+    if google and finder and source == "auto" and any(finder.search(t) for t in texts):
+        # Câu đã thay tên có chữ Việt nên Google dễ nhận nhầm nguồn là tiếng Việt và để nguyên câu.
+        source = _guess_lang(texts)
+        if not source or source == target:
+            source, finder = "auto", None
+            notes.append("Chưa áp dụng bộ name vì không đoán được ngôn ngữ nguồn. Hãy chọn ngôn ngữ ở ô Từ rồi dịch lại.")
+    used = [{m[0]: glossary[m[0]] for m in finder.finditer(t)} if finder else {} for t in texts]
 
-        env = {k: v for k, v in os.environ.items() if k not in (*config.ENV_KEYS, "VIDEOSUB_PASSWORD")}
-        code, tail = run_process(cmd, job=job, on_output=on_output, cwd=tmp if config.TRANSLATOR_BUNDLE else str(config.TRANSLATOR_DIR), env=env)
-        out = Path(tmp, "out", f"in.{lang}.srt")
-        if code not in (0, 1) or not out.exists():
-            detail = "\n".join(notes) or config.redact(tail[-500:], key)
-            raise UserError(f"Dịch thất bại (mã {code}).\n{detail}")
-        result = srt.parse(out.read_text(encoding="utf-8"))
+    # Mọi thứ làm đổi kết quả đều nằm trong khóa cache; key và tốc độ gọi thì không.
+    scope = ["google"] if google else ["llm", url, cfg["model"].strip(), cfg["temperature"], cfg["system_prompt"]]
+    keys = [hashlib.sha256(json.dumps([*scope, source, target, sorted(u.items()), t]).encode()).hexdigest() for t, u in zip(texts, used)]
+    cache = _Cache()
+    run = _Run(job, len(texts), lambda got: cache.put((keys[i], t) for i, t in got.items()))
+    try:
+        if use_cache:
+            run.done = {i: t for i, k in enumerate(keys) if (t := cache.get(k)) is not None}
+        run.progress()
 
-    if [(c.start, c.end) for c in result] != [(c.start, c.end) for c in todo]:
-        raise UserError("Bộ dịch trả về phụ đề không khớp mốc thời gian với bản gốc.")
-    texts = {id(c): r.text for c, r in zip(todo, result)}
-    merged = [srt.Cue(c.index, c.start, c.end, texts.get(id(c), c.text)) for c in cues]
-    kept = [i for i, (a, b) in enumerate(zip(cues, merged)) if code == 1 and a.text.strip() and a.text == b.text]
-    return {"cues": [c.dict() for c in merged], "partial": code == 1, "notes": notes, "untranslated": kept}
+        async def main() -> None:
+            todo = [i for i in range(len(texts)) if i not in run.done]
+            async with httpx.AsyncClient(limits=httpx.Limits(max_connections=None)) as client:
+                await (_google(run, client, texts, todo, source, cfg, finder, glossary) if google else _ai(run, client, texts, todo, cfg, key, used))
+
+        try:
+            run_async(job, main())
+        except _Stop as e:
+            if not run.done:
+                raise UserError(f"Dịch thất bại. {e}" + ("" if google else "\nCó thể tạm dùng Google miễn phí: Cài đặt > Cách dịch.")) from None
+            run.note(str(e))
+    finally:
+        cache.db.close()
+    if not run.done:
+        raise UserError("Dịch thất bại.\n" + "\n".join(run.notes))
+
+    result = {filled[i]: t for i, t in run.done.items()}
+    merged = [srt.Cue(c.index, c.start, c.end, result.get(i, c.text)) for i, c in enumerate(cues)]
+    kept = [i for i in filled if i not in result]
+    # Lỗi đã được cứu bằng cách thử lại thì không cần báo.
+    return {"cues": [c.dict() for c in merged], "partial": bool(kept), "notes": notes + (run.notes if kept else []), "untranslated": kept}
