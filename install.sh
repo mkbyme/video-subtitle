@@ -7,12 +7,36 @@ set -euo pipefail
 
 RAW="${VIDEOSUB_RAW:-https://raw.githubusercontent.com/mkbyme/video-subtitle/main/install.sh}"
 
+# App nằm trong Ubuntu nên không thấy được từ Termux; file này mở lại app mà không cần tải gì.
+termux_launcher() {
+  local file="$HOME/video-subtitle.sh"
+  {
+    echo '#!/usr/bin/env bash'
+    echo '# Chạy app đã cài trong Ubuntu (proot). Do install.sh tạo, sẽ bị ghi đè khi cài lại.'
+    printf 'DIR=%q\n' "${VIDEOSUB_DIR:-}"
+    cat <<'EOF'
+termux-wake-lock 2>/dev/null || true
+vars=()
+for v in PORT HOST VIDEOSUB_PASSWORD VIDEOSUB_API_KEY; do
+  [ -z "${!v:-}" ] || vars+=("$v=${!v}")
+done
+exec proot-distro login ubuntu -- env ${vars[@]+"${vars[@]}"} bash -c '
+  dir="${1:-$HOME/video-subtitle}"; shift
+  [ -f "$dir/run.sh" ] || { echo "✖ Chưa cài xong app. Chạy lại lệnh cài bằng curl trong README." >&2; exit 1; }
+  exec bash "$dir/run.sh" "$@"' _ "$DIR" "$@" </dev/null
+EOF
+  } > "$file"
+  chmod +x "$file"
+  echo "==> Lần sau chỉ cần chạy: bash ~/video-subtitle.sh"
+}
+
 termux() {
   echo "==> Termux: chuẩn bị Ubuntu"
   command -v proot-distro >/dev/null || { pkg update -y </dev/null && pkg install -y proot-distro </dev/null; }
   # "login" thất bại nghĩa là chưa cài.
   proot-distro login ubuntu -- true </dev/null >/dev/null 2>&1 || proot-distro install ubuntu </dev/null
   termux-wake-lock 2>/dev/null || true   # để Android không ngủ giữa chừng khi tắt màn hình
+  termux_launcher
   local vars=() v
   for v in PORT HOST VIDEOSUB_PASSWORD VIDEOSUB_API_KEY VIDEOSUB_DIR; do
     [ -z "${!v:-}" ] || vars+=("$v=${!v}")

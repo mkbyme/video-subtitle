@@ -67,6 +67,14 @@ Ollama hoặc vLLM chạy ngoài container: dùng base URL `http://host.docker.i
 curl -fsSL https://raw.githubusercontent.com/mkbyme/video-subtitle/main/install.sh | bash
 ```
 
+Những lần sau không cần tải lại, chỉ cần chạy:
+
+```bash
+bash ~/video-subtitle.sh
+```
+
+App nằm trong Ubuntu của Termux nên thư mục nhà của Termux chỉ có file chạy này. Muốn xem thư mục app: `proot-distro login ubuntu`, rồi `cd ~/video-subtitle`. Muốn cập nhật app, chạy lại lệnh `curl` ở trên.
+
 Script tự cài Ubuntu bên trong Termux (không cần root) rồi cài app. Sau đó mở http://127.0.0.1:11080 bằng trình duyệt trên máy. Cần Android 64-bit, khoảng 8 GB trống và nên có từ 6 GB RAM. Trên điện thoại hãy chọn model **v3 Nano**, vì v3 Turbo rất chậm và tốn RAM. Docker không chạy được trong Termux thông thường.
 
 **Termux không gọi được AI trên máy khác trong mạng** (báo "Không nối được tới http://192.168…", dù trình duyệt trên điện thoại vào được): chạy lệnh sau ở Termux thường, rồi chạy lại sau khi vào `proot-distro login ubuntu`:
