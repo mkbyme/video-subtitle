@@ -1,0 +1,15 @@
+# Reference modules
+subtitle-translator/
+VieNeu-TTS/
+
+# Python / venv
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Cache & outputs
+preview_cache/
+.cache/
+*.wav
+*.mp3
