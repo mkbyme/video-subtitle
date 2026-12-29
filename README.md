@@ -66,7 +66,7 @@ Ollama hoặc vLLM chạy ngoài container: dùng base URL `http://host.docker.i
 curl -fsSL https://raw.githubusercontent.com/mkbyme/video-subtitle/main/install.sh | bash
 ```
 
-Script tự cài Ubuntu bên trong Termux (không cần root) rồi cài app. Sau đó mở http://127.0.0.1:11080 bằng trình duyệt trên máy. Cần Android 64-bit, khoảng 5 GB trống và nên có từ 6 GB RAM. Trên điện thoại hãy chọn model **v3 Nano**, vì v3 Turbo rất chậm và tốn RAM. Docker không chạy được trong Termux thông thường.
+Script tự cài Ubuntu bên trong Termux (không cần root) rồi cài app. Sau đó mở http://127.0.0.1:11080 bằng trình duyệt trên máy. Cần Android 64-bit, khoảng 8 GB trống và nên có từ 6 GB RAM. Trên điện thoại hãy chọn model **v3 Nano**, vì v3 Turbo rất chậm và tốn RAM. Docker không chạy được trong Termux thông thường.
 
 **iPhone, iPad, hoặc Android yếu:** iOS không chạy được app này hay Docker. Hãy chạy app trên máy tính hoặc server rồi mở bằng trình duyệt điện thoại:
 
