@@ -19,7 +19,8 @@ preview_cache/
 # Local tools, config, results
 .tools/
 output/
-videos/
+videos/*
+!videos/.gitkeep
 .fetch-*/
 config.local.json
 .env

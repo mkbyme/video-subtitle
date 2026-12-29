@@ -41,6 +41,7 @@ Chỉ cần Docker, không phải cài Python, Node hay ffmpeg. Image có sẵn 
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/mkbyme/video-subtitle/main/docker-compose.yaml
+mkdir -p videos            # tạo trước, nếu không Docker sẽ tạo bằng quyền root
 docker compose up -d
 ```
 

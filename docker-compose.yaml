@@ -1,4 +1,4 @@
-# docker compose up -d          rồi mở http://127.0.0.1:11080
+# mkdir -p videos && docker compose up -d          rồi mở http://127.0.0.1:11080
 # Cho điện thoại trong cùng mạng: BIND=0.0.0.0 VIDEOSUB_PASSWORD=mat-khau docker compose up -d
 services:
   video-subtitle:
