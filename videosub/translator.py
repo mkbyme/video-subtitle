@@ -51,7 +51,8 @@ def translate(job: Job, cues: list[srt.Cue], cfg: dict, key: str, terms: list[tu
         "targetLanguages": [lang],
         "translationConfigs": {"llm": {
             "url": endpoint(cfg["base_url"]), "apiKey": key, "model": cfg["model"].strip(),
-            "temperature": cfg["temperature"], "contextWindow": cfg["batch_size"]}},
+            "temperature": cfg["temperature"], "contextWindow": cfg["batch_size"],
+            "contextBatchSize": cfg["translate_concurrency"]}},
         "systemPrompt": cfg["system_prompt"],
         "requestTimeoutSec": cfg["timeout"],
         "glossaryEnabled": bool(terms),

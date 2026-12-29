@@ -38,11 +38,39 @@ DEFAULTS = {
     "temperature": 0.3,
     "timeout": 180,
     "batch_size": 30,
+    "translate_concurrency": 1,  # nhiều server local và gói API miễn phí không chịu được gọi dồn
+    "tts_workers": None,         # None: tự chọn, xem tts_plan
+    "tts_cores": None,
     "system_prompt": DEFAULT_PROMPT,
     "source_lang": "auto",
     "target_lang": "vi",
 }
 _lock = threading.Lock()
+
+
+def cpus() -> int:
+    return len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
+
+
+def _tts_auto(cores: int | None = None) -> dict:
+    """Giá trị khi ô trong tab Cài đặt để trống: biến môi trường, rồi mới tới mặc định.
+    Mặc định dừng ở 4 core: đo trên Ryzen 7 5825U, dùng 8 core chỉ nhanh hơn trong khoảng sai số."""
+    def env(name: str, default: int) -> int:
+        try:
+            return max(int(os.environ.get(name) or 0), 0) or default
+        except ValueError:
+            return default
+    cores = min(cores or env("VIDEOSUB_TTS_CORES", min(max(cpus() // 2, 1), 4)), cpus())
+    return {"cores": cores, "workers": min(env("VIDEOSUB_TTS_WORKERS", cores), cores)}
+
+
+def tts_plan() -> tuple[int, int]:
+    """(số câu đọc song song, số luồng ONNX). Các câu dùng chung một pool ONNX và mỗi câu tự góp
+    một luồng, nên tổng số core là khoảng workers + threads - 1."""
+    saved = settings()
+    auto = _tts_auto(saved["tts_cores"])
+    workers = min(saved["tts_workers"] or auto["workers"], auto["cores"])
+    return workers, auto["cores"] - workers + 1
 
 
 def ensure_dirs() -> None:
@@ -90,7 +118,9 @@ def api_key() -> tuple[str, str]:
 def public_settings() -> dict:
     key, source = api_key()
     masked = ("•" * 8 + (key[-4:] if len(key) >= 12 else "")) if key else ""
-    return {**settings(), "has_key": bool(key), "key_masked": masked, "key_source": source,
+    workers, threads = tts_plan()
+    return {**settings(), "cpus": cpus(), "tts_auto": _tts_auto(settings()["tts_cores"]),
+            "tts_plan": {"workers": workers, "cores": workers + threads - 1}, "has_key": bool(key), "key_masked": masked, "key_source": source,
             "default_prompt": DEFAULT_PROMPT}
 
 

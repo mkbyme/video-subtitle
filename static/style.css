@@ -12,6 +12,9 @@ nav button { border: 0; background: none; padding: 8px 14px; border-radius: 6px;
 nav button[aria-selected=true] { background: var(--sel); color: var(--accent); font-weight: 600; }
 .cols { display: grid; grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr); gap: 16px; padding: 16px 20px; max-width: 1500px; margin: auto; align-items: start; }
 @media (max-width: 900px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+.cols.even { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 900px) { .cols.even { grid-template-columns: minmax(0, 1fr); } }
+.link { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); margin-bottom: 16px; }
 button, .btn, input, select, textarea { font: inherit; color: inherit; border: 1px solid var(--line); border-radius: 6px; background: var(--card); padding: 6px 10px; }
 button, .btn { cursor: pointer; white-space: nowrap; } button:hover:enabled, .btn:hover { border-color: var(--accent); }

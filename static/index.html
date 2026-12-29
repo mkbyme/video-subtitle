@@ -14,11 +14,12 @@
     <button role="tab" data-tab="translate" aria-selected="true">1. Dịch</button>
     <button role="tab" data-tab="tts" aria-selected="false">2. TTS &amp; Video</button>
     <button role="tab" data-tab="mixer" aria-selected="false">3. Mixer</button>
+    <button role="tab" data-tab="settings" aria-selected="false">4. Cài đặt</button>
   </nav>
 </header>
 <div id="banner" class="notice warn" hidden></div>
 
-<main id="view-translate" class="cols">
+<main id="view-translate" class="cols even">
   <section class="card">
     <h2>Nội dung</h2>
     <div class="row">
@@ -36,47 +37,23 @@
       <button id="translate" class="primary">Dịch</button>
       <label class="check"><input type="checkbox" id="no-cache"> Dịch mới, bỏ qua cache</label>
     </div>
+    <p class="muted"><span id="ai-info"></span> <button type="button" class="link" id="go-settings">Đổi trong Cài đặt</button></p>
     <div id="job-translate" class="job" hidden></div>
     <div id="translate-note" class="notice" hidden></div>
+  </section>
+
+  <section class="card">
     <h2>Bản dịch</h2>
     <textarea id="out-text" class="big" spellcheck="false" aria-label="Bản dịch" placeholder="Kết quả sẽ hiện ở đây, sửa trực tiếp được"></textarea>
     <div class="row">
       <button id="to-tts" class="primary" disabled>Chuyển sang TTS</button>
       <button id="save-out" disabled>Tải về</button>
-      <button id="suggest" disabled>Gợi ý tên từ bản dịch</button>
+      <button id="suggest" disabled title="AI tìm tên riêng trong bản gốc và bản dịch để thêm vào bộ name">AI gợi ý name từ bản dịch</button>
     </div>
     <div id="job-suggest" class="job" hidden></div>
+    <div id="suggest-note" class="notice" hidden></div>
   </section>
 
-  <section class="card">
-    <h2>AI dịch (OpenAI-compatible)</h2>
-    <label class="field">Endpoint / Base URL
-      <input id="set-base_url" list="urls" spellcheck="false">
-      <datalist id="urls">
-        <option value="https://api.openai.com/v1">OpenAI</option>
-        <option value="https://openrouter.ai/api/v1">OpenRouter</option>
-        <option value="http://localhost:11434/v1">Ollama</option>
-        <option value="http://localhost:8000/v1">vLLM</option>
-      </datalist>
-    </label>
-    <label class="field">API key
-      <span class="row tight"><input id="api-key" type="password" autocomplete="off" spellcheck="false"><button id="clear-key">Xóa key</button></span>
-      <small id="key-info" class="muted"></small>
-    </label>
-    <label class="field">Model <input id="set-model" spellcheck="false" placeholder="ví dụ: gpt-4o-mini, qwen3"></label>
-    <div class="grid3">
-      <label class="field">Temperature <input id="set-temperature" type="number" min="0" max="2" step="0.1"></label>
-      <label class="field">Timeout (giây) <input id="set-timeout" type="number" min="5" max="1200"></label>
-      <label class="field">Số dòng / lần gọi <input id="set-batch_size" type="number" min="1" max="200"></label>
-    </div>
-    <label class="field">System prompt <textarea id="set-system_prompt" rows="12"></textarea></label>
-    <div class="row">
-      <button id="save-settings">Lưu cấu hình</button>
-      <button id="test-llm">Test kết nối</button>
-      <button id="reset-prompt">Khôi phục prompt mặc định</button>
-    </div>
-    <div id="llm-note" class="notice" hidden></div>
-  </section>
 </main>
 
 <main id="view-media" class="cols" hidden>
@@ -192,6 +169,53 @@
     <div id="mix-note" class="notice" hidden></div>
   </section>
   </div>
+</main>
+
+<main id="view-settings" class="cols" hidden>
+  <section class="card">
+    <h2>AI dịch (OpenAI-compatible)</h2>
+    <label class="field">Endpoint / Base URL
+      <input id="set-base_url" list="urls" spellcheck="false">
+      <datalist id="urls">
+        <option value="https://api.openai.com/v1">OpenAI</option>
+        <option value="https://openrouter.ai/api/v1">OpenRouter</option>
+        <option value="http://localhost:11434/v1">Ollama</option>
+        <option value="http://localhost:8000/v1">vLLM</option>
+      </datalist>
+    </label>
+    <label class="field">API key
+      <span class="row tight"><input id="api-key" type="password" autocomplete="off" spellcheck="false"><button id="clear-key">Xóa key</button></span>
+      <small id="key-info" class="muted"></small>
+    </label>
+    <label class="field">Model <input id="set-model" spellcheck="false" placeholder="ví dụ: gpt-4o-mini, qwen3"></label>
+    <div class="grid3">
+      <label class="field">Temperature <input id="set-temperature" type="number" min="0" max="2" step="0.1"></label>
+      <label class="field">Timeout (giây) <input id="set-timeout" type="number" min="5" max="1200"></label>
+      <label class="field">Số dòng / lần gọi <input id="set-batch_size" type="number" min="1" max="200"></label>
+    </div>
+    <label class="field">System prompt <textarea id="set-system_prompt" rows="12"></textarea></label>
+    <div class="row">
+      <button id="test-llm">Test kết nối</button>
+      <button id="reset-prompt">Khôi phục prompt mặc định</button>
+    </div>
+    <div id="llm-note" class="notice" hidden></div>
+  </section>
+
+  <section class="card">
+    <h2>Hiệu năng</h2>
+    <label class="field">Số lượt gọi dịch cùng lúc
+      <input id="set-translate_concurrency" type="number" min="1" max="50" step="1" required>
+      <small class="muted">Tăng lên để dịch nhanh hơn. API trả phí thường chịu được 3–10. Ollama trên máy hoặc gói miễn phí nên để 1; nếu bị báo giới hạn lượt gọi thì giảm xuống.</small></label>
+    <label class="field">Số câu TTS đọc cùng lúc
+      <input id="set-tts_workers" type="number" min="1" step="1">
+      <small class="muted">Để trống: tự chọn. Không vượt quá số luồng CPU ở dưới. Càng nhiều câu càng tốn RAM.</small></label>
+    <label class="field">Số luồng CPU tối đa cho TTS
+      <input id="set-tts_cores" type="number" min="1" step="1">
+      <small class="muted">Để trống: tự chọn. Trên máy đã đo, quá 4 luồng hầu như không nhanh thêm.</small></label>
+    <p id="tts-plan" class="notice"></p>
+    <div class="row"><button id="save-settings" class="primary">Lưu cài đặt</button></div>
+    <div id="settings-note" class="notice" hidden></div>
+  </section>
 </main>
 
 <dialog id="names">

@@ -26,7 +26,7 @@ bash install.sh                                # the README's curl one-liner: cl
 
 ## What is being built
 
-A local Python web app, started with `bash run.sh` (checks venv, `ffmpeg` and model, then runs `python app.py`), with three tabs that feed each other:
+A local Python web app, started with `bash run.sh` (checks venv, `ffmpeg` and model, then runs `python app.py`), with three tabs that feed each other, plus a settings tab (`config.DEFAULTS`; TTS parallelism resolves UI value, then env, then auto in `config.tts_plan`):
 
 1. **Dịch**: text or `.srt` in, translated `.srt` out, through any **OpenAI-compatible** endpoint (OpenAI, OpenRouter, Ollama, vLLM, local proxy). The UI exposes base URL, API key, model, temperature, timeout, lines per batch, a connection test, and an editable system prompt with reset to default. Translation must preserve SRT indexes and timestamps and follow the name map.
    - The API key is masked in the UI, may come from env or an untracked local config, and must never be logged or committed.
@@ -52,7 +52,7 @@ yarn cli --list-methods
 - There is no CLI connection-test command; send a small chat completion from Python instead.
 - Exit codes: `0` ok; `1` finished, but some lines were kept as source text or a file failed (output may still be usable); `2` bad invocation; `130` cancelled.
 - Translated lines are cached in `~/.translate-cli-cache.json` (`--no-cache`, `--cache-file`), so re-runs resume.
-- Name map, prompt, temperature, timeout and batch size have no flags and go in the `-s` JSON. It is rejected unless it has `translationMethod` (string), `translationConfigs` (object) and `targetLanguages` (array). `contextWindow` is lines per batch:
+- Name map, prompt, temperature, timeout and batch size have no flags and go in the `-s` JSON. It is rejected unless it has `translationMethod` (string), `translationConfigs` (object) and `targetLanguages` (array). `contextWindow` is lines per batch, `contextBatchSize` is concurrent requests (1-50, `llm` default 1):
   ```json
   {"translationMethod": "llm", "targetLanguages": ["vi"],
    "translationConfigs": {"llm": {"url": "http://localhost:11434/v1", "apiKey": "", "model": "qwen3", "temperature": 0.3, "contextWindow": 50}},
@@ -76,6 +76,8 @@ wav = tts.infer(text, voice=voice_id)   # mono float32 ndarray at tts.sample_rat
 
 - Read `tts.sample_rate` rather than hardcoding it: 48 kHz for v3 Turbo, 24 kHz for `mode="v3nano"` (lighter, for weak CPUs).
 - Weights download from Hugging Face on first load. Load once and share the instance.
+- `videosub/__init__.py` sets `OPENBLAS_NUM_THREADS=1` and must run before numpy is imported. Otherwise OpenBLAS spins on every core for the engine's tiny per-frame matmuls and starves ONNX (2.4x slower at 13 cores).
+- Renders call one shared model from several threads (`config.tts_plan`), so `tts._engine` replaces the ONNX engine's private `_lock` with a no-op. Recheck that `infer` keeps its state local when bumping the VieNeu commit.
 - `infer_batch(texts, voice=...)` uses one voice per call. It only runs faster on CUDA; on CPU it is sequential.
 - v3 Turbo has no `speed` parameter, and `**kwargs` swallows unknown arguments silently. Change tempo afterwards (e.g. ffmpeg `atempo`). v3 Nano's `infer` does take `speed`.
 - `apps/srt_speech.py` already has `parse_srt`, `lay_on_timeline` and `write_audio`, without importing Gradio. `lay_on_timeline` pushes later cues back when a clip overruns and ends with the last clip, so it does **not** satisfy the "exact video duration" requirement by itself.

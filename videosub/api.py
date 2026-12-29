@@ -8,6 +8,7 @@ import secrets
 import shutil
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
@@ -106,6 +107,9 @@ class SettingsIn(BaseModel):
     temperature: float = Field(ge=0, le=2)
     timeout: int = Field(ge=5, le=1200)
     batch_size: int = Field(ge=1, le=200)
+    translate_concurrency: int = Field(1, ge=1, le=50)  # giới hạn trên là của CLI dịch
+    tts_workers: int | None = Field(None, ge=1, le=256)  # None: tự chọn
+    tts_cores: int | None = Field(None, ge=1, le=256)
     system_prompt: str = Field(max_length=20000)
     source_lang: str = Field(pattern=LANG)
     target_lang: str = Field(pattern=LANG)
@@ -120,7 +124,7 @@ def get_settings() -> dict:
 @app.put("/api/settings")
 def put_settings(body: SettingsIn) -> dict:
     llm.endpoint(body.base_url)
-    values = body.model_dump(exclude={"api_key"})
+    values = body.model_dump(exclude={"api_key"}, exclude_unset=True)
     if not values["system_prompt"].strip():
         values["system_prompt"] = config.DEFAULT_PROMPT
     config.save_settings(values, body.api_key)
@@ -357,6 +361,41 @@ class RenderIn(VoiceIn):
     max_speed: float = Field(1.5, ge=1, le=3)
 
 
+def _read_cues(job: Job, body: RenderIn, cues: list) -> list[Path | None]:
+    """Đọc song song, trả về clip theo thứ tự cue. Các câu trùng lời chỉ đọc một lần."""
+    groups: dict[str, list[int]] = {}
+    for i, c in enumerate(cues):
+        groups.setdefault(srt.spoken(c.text), []).append(i)
+    clips: list[Path | None] = [None] * len(cues)
+    workers = tts.prepare(job, body.model)
+    t0, done = time.monotonic(), 0
+    job.update(0, f"Đang đọc {len(cues)} câu…")
+    pool = ThreadPoolExecutor(workers, thread_name_prefix="tts")
+    try:
+        todo = {pool.submit(tts.clip, job, body.model, body.voice, text, body.params(), preview=False): ids
+                for text, ids in groups.items()}
+        for n, f in enumerate(as_completed(todo), 1):
+            job.check()
+            ids = todo[f]
+            try:
+                path = f.result()
+            except (UserError, jobs.Cancelled):
+                raise
+            except Exception as e:
+                raise UserError(f"Lỗi khi đọc câu {cues[ids[0]].index}: {e}") from e
+            for i in ids:
+                clips[i] = path
+            done += len(ids)
+            eta = ""
+            if n >= max(3, workers):
+                left = (time.monotonic() - t0) / n * (len(todo) - n)
+                eta = f", còn khoảng {int(left // 60)}:{int(left % 60):02}"
+            job.update(0.95 * done / len(cues), f"Đã đọc {done}/{len(cues)} câu{eta}")
+    finally:
+        pool.shutdown(cancel_futures=True)  # câu đang đọc dở (vài giây) phải chạy nốt
+    return clips
+
+
 @app.post("/api/tts/render")
 def tts_render(body: RenderIn) -> dict:
     cues = [c.cue() for c in body.cues]
@@ -365,20 +404,7 @@ def tts_render(body: RenderIn) -> dict:
 
     def run(job: Job) -> dict:
         t0 = time.monotonic()
-        clips: list[Path | None] = []
-        for n, c in enumerate(cues):
-            job.check()
-            eta = ""
-            if n >= 3:
-                left = (time.monotonic() - t0) / n * (len(cues) - n)
-                eta = f", còn khoảng {int(left // 60)}:{int(left % 60):02}"
-            job.update(0.95 * n / len(cues), f"Đang đọc câu {n + 1}/{len(cues)}{eta}")
-            try:
-                clips.append(tts.clip(job, body.model, body.voice, c.text, body.params(), preview=False))
-            except (UserError, jobs.Cancelled):
-                raise
-            except Exception as e:
-                raise UserError(f"Lỗi khi đọc câu {c.index}: {e}") from e
+        clips = _read_cues(job, body, cues)
         sr, lengths = 48_000, []
         for p in clips:
             if p:

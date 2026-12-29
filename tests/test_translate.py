@@ -23,7 +23,12 @@ def server():
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["content-length"])))
             srv.requests.append((self.path, self.headers.get("authorization"), body))
+            with srv.guard:
+                srv.running += 1
+                srv.peak = max(srv.peak, srv.running)
             time.sleep(srv.delay)
+            with srv.guard:
+                srv.running -= 1
             prompt = body["messages"][-1]["content"]
             tags = re.findall(r"\[TRANSLATE_(\d+)\](.*?)\[/TRANSLATE_\1\]", prompt, re.S)
             out = "\n".join(f"[TRANSLATE_{n}]vi:{t.replace('Jin', 'Lý')}[/TRANSLATE_{n}]" for n, t in tags) or srv.reply
@@ -44,6 +49,7 @@ def server():
 
     srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
     srv.requests, srv.delay, srv.status, srv.reply = [], 0, 200, "OK"
+    srv.guard, srv.running, srv.peak = threading.Lock(), 0, 0
     srv.cfg = {**config.DEFAULTS, "base_url": f"http://127.0.0.1:{srv.server_port}/v1", "model": "fake", "temperature": 0.4}
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     yield srv
@@ -85,6 +91,16 @@ def test_translate_preserves_structure_and_sends_settings(server):
     translator.translate(job, cues, server.cfg, KEY, [("Jin", "Lý")], use_cache=False)
     assert len(server.requests) > n
     assert KEY not in (config.CACHE_DIR / "translate-cache.json").read_text()
+
+
+@pytest.mark.parametrize("n", [1, 3])
+def test_translate_concurrency(server, n):
+    server.delay = 0.3
+    cues = [srt.Cue(i, i * 1000, i * 1000 + 900, f"第{i}句") for i in range(1, 13)]
+    cfg = {**server.cfg, "batch_size": 2, "translate_concurrency": n}
+    r = translator.translate(jobs.Job("t"), cues, cfg, KEY, [])
+    assert [c["text"] for c in r["cues"]] == [f"vi:第{i}句" for i in range(1, 13)]
+    assert server.peak == n
 
 
 def test_bad_key_is_reported_without_leaking(server):

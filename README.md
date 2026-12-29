@@ -1,6 +1,6 @@
 # Video Subtitle: dịch SRT, đọc tiếng Việt, trộn âm thanh
 
-Web app chạy trên máy bạn, gồm 3 tab nối tiếp nhau: **Dịch → TTS & Video → Mixer**.
+Web app chạy trên máy bạn, gồm 3 tab nối tiếp nhau: **Dịch → TTS & Video → Mixer**, và tab **Cài đặt**.
 
 ## Cài đặt và chạy
 
@@ -91,7 +91,7 @@ Muốn dùng phiên bản khác: đổi mã commit trong `modules.txt`, xóa th�
 
 ## Cấu hình AI dịch
 
-Nhập ở tab Dịch. Dùng được mọi API theo chuẩn OpenAI chat completions:
+Nhập ở tab Cài đặt. Dùng được mọi API theo chuẩn OpenAI chat completions:
 
 | Dịch vụ | Base URL |
 | --- | --- |
@@ -132,8 +132,9 @@ File xuất ra nằm trong `output/`, không ghi đè file cũ.
 
 ## Lưu ý khi chạy local
 
-- Không có GPU NVIDIA thì TTS chạy bằng CPU: đo trên Ryzen 7 5825U, v3 Turbo cần khoảng 1,5 giây để tạo 1 giây giọng đọc, v3 Nano khoảng 0,35 giây (nhưng kém hay hơn). Clip đã đọc được cache, nên sửa vài câu rồi tạo lại sẽ nhanh.
-- Model TTS chiếm khoảng 1,5 GB RAM.
+- Không có GPU NVIDIA thì TTS chạy bằng CPU: đo trên Ryzen 7 5825U, v3 Turbo render phụ đề mất khoảng 0,45 giây cho mỗi giây giọng đọc và dùng gần 4 core. v3 Nano nhẹ hơn nhưng kém hay hơn. Clip đã đọc được cache, nên sửa vài câu rồi tạo lại sẽ nhanh.
+- Render đọc nhiều câu song song, mặc định dùng nửa số CPU và tối đa 4 core. Đổi ở tab Cài đặt, nơi cũng chỉnh được số lượt gọi dịch cùng lúc. Ô để trống sẽ lấy biến môi trường `VIDEOSUB_TTS_CORES` và `VIDEOSUB_TTS_WORKERS` nếu có. Trên máy đo ở trên, 8 core không nhanh hơn 4 core đáng kể.
+- Model TTS chiếm khoảng 1,5–2 GB RAM.
 - WAV và FLAC dài đúng từng mẫu so với video. MP3 và M4A có thể dài hơn vài chục mili giây do bộ mã hóa.
 - Mixer giảm noise và hạ âm nền, không tách lời thoại khỏi nhạc. Giọng gốc vẫn nghe nhỏ phía sau.
 - Video định dạng trình duyệt không phát được (HEVC, MKV, AVI…) sẽ được tạo bản xem trước. File xuất vẫn dùng hình gốc, không nén lại.

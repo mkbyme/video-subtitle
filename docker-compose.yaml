@@ -11,6 +11,8 @@ services:
     environment:
       VIDEOSUB_PASSWORD: ${VIDEOSUB_PASSWORD:-}
       VIDEOSUB_API_KEY: ${VIDEOSUB_API_KEY:-}
+      VIDEOSUB_TTS_CORES: ${VIDEOSUB_TTS_CORES:-}       # số core cho TTS; trống: nửa số CPU, tối đa 4
+      VIDEOSUB_TTS_WORKERS: ${VIDEOSUB_TTS_WORKERS:-}   # số câu đọc cùng lúc; trống: tự chọn
     extra_hosts:
       - "host.docker.internal:host-gateway"   # để gọi Ollama/vLLM chạy trên máy chủ
     volumes:

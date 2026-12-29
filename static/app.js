@@ -41,36 +41,47 @@ const post = (url, body) => () => api("POST", url, body);
 // ── Tab ──
 function openTab(tab) {
   $$("nav button").forEach((b) => b.setAttribute("aria-selected", b.dataset.tab === tab));
-  $("#view-translate").hidden = tab !== "translate"; $("#view-media").hidden = tab === "translate";
+  $("#view-translate").hidden = tab !== "translate"; $("#view-settings").hidden = tab !== "settings"; $("#view-media").hidden = tab !== "tts" && tab !== "mixer";
   $$(".tab-tts").forEach((x) => (x.hidden = tab !== "tts")); $$(".tab-mixer").forEach((x) => (x.hidden = tab !== "mixer"));
-  if (tab === "translate") video.pause();
+  if ($("#view-media").hidden) video.pause();
+  // Rời tab Cài đặt là lưu, để tab khác luôn chạy với giá trị đang hiển thị.
+  if (tab !== "settings" && settingsDirty) saveSettings().then(() => note("#banner", ""), (e) => note("#banner", `Chưa lưu được cài đặt. ${e.message}`, "error"));
   if (tab === "tts" && !S.voices) loadVoices();
 }
 $$("nav button").forEach((b) => (b.onclick = () => openTab(b.dataset.tab)));
 
 // ── Cấu hình dịch ──
-const FIELDS = ["base_url", "model", "temperature", "timeout", "batch_size", "system_prompt", "source_lang", "target_lang"];
-let defaultPrompt = "";
+const FIELDS = ["base_url", "model", "temperature", "timeout", "batch_size", "translate_concurrency", "tts_workers", "tts_cores", "system_prompt", "source_lang", "target_lang"];
+let defaultPrompt = "", settingsDirty = false;
+$("#view-settings").addEventListener("input", () => { settingsDirty = true; });
+$("#go-settings").onclick = () => openTab("settings");
 function showSettings(s) {
-  for (const f of FIELDS) $(`#set-${f}`).value = s[f];
+  for (const f of FIELDS) $(`#set-${f}`).value = s[f] ?? "";
+  settingsDirty = false;
+  $("#set-tts_workers").placeholder = `tự chọn (${s.tts_auto.workers})`; $("#set-tts_cores").placeholder = `tự chọn (${s.tts_auto.cores})`;
+  $("#set-tts_cores").max = $("#set-tts_workers").max = s.cpus;
+  $("#tts-plan").textContent = `Đang áp dụng: đọc ${s.tts_plan.workers} câu cùng lúc, tối đa ${s.tts_plan.cores}/${s.cpus} luồng CPU.`;
+  $("#ai-info").textContent = `Model: ${s.model || "chưa chọn"} · ${s.translate_concurrency} lượt gọi cùng lúc.`;
   defaultPrompt = s.default_prompt;
   $("#api-key").value = ""; $("#api-key").placeholder = s.has_key ? s.key_masked : "không bắt buộc với server local";
   $("#key-info").textContent = !s.has_key ? "Chưa có key" : s.key_source === "config" ? "Đang dùng key đã lưu. Nhập key mới để thay." : `Đang dùng key từ biến môi trường ${s.key_source}`;
   $("#clear-key").disabled = s.key_source !== "config";
 }
 async function saveSettings(extra = {}) {
+  const bad = $$("#view-settings input").find((i) => !i.checkValidity());
+  if (bad) throw new Error(`${bad.closest("label").firstChild.textContent.trim()}: ${bad.validationMessage}`);
   const body = Object.fromEntries(FIELDS.map((f) => { const i = $(`#set-${f}`); return [f, i.type === "number" ? i.valueAsNumber : i.value]; }));
   const key = $("#api-key").value.trim();
   showSettings(await api("PUT", "/api/settings", { ...body, ...(key ? { api_key: key } : {}), ...extra }));
 }
-action("#save-settings", "#llm-note", async () => { await saveSettings(); note("#llm-note", "Đã lưu."); });
+action("#save-settings", "#settings-note", async () => { await saveSettings(); note("#settings-note", "Đã lưu. Áp dụng từ lần dịch hoặc tạo track kế tiếp."); });
 action("#clear-key", "#llm-note", async () => { $("#api-key").value = ""; await saveSettings({ api_key: "" }); note("#llm-note", "Đã xóa key đã lưu."); });
 action("#test-llm", "#llm-note", async () => {
   await saveSettings(); note("#llm-note", "Đang gọi thử…");
   const r = await api("POST", "/api/llm/test");
   note("#llm-note", `Kết nối được (${r.ms} ms). Model trả lời: ${r.reply || "(trống)"}`);
 });
-$("#reset-prompt").onclick = () => { $("#set-system_prompt").value = defaultPrompt; note("#llm-note", "Đã đưa prompt về mặc định. Bấm Lưu cấu hình để giữ."); };
+$("#reset-prompt").onclick = () => { $("#set-system_prompt").value = defaultPrompt; note("#llm-note", "Đã đưa prompt về mặc định. Bấm Lưu cài đặt để giữ."); settingsDirty = true; };
 
 // ── Bộ name ──
 const mapValue = () => $(".map-select").value;
@@ -131,14 +142,22 @@ action("#to-tts", "#translate-note", async () => {
   await applyOutput(); openTab("tts");
 });
 $("#save-out").onclick = () => saveText(`${baseName}.${$("#set-target_lang").value}.${S.plain ? "txt" : "srt"}`, $("#out-text").value);
-action("#suggest", "#translate-note", async () => {
-  await applyOutput();
-  if (!S.source && !S.plainPairs) throw new Error("Cần có cả bản gốc và bản dịch cùng số câu.");
+// Mở thẳng file đã dịch thì S.source trống; khi đó lấy bản gốc đang có ở ô Nội dung.
+async function ensureSource() {
+  if (S.source || S.plainPairs) return;
+  const cues = await parseSrt($("#src-text").value);
+  if (!cues.length) throw new Error("Cần phụ đề gốc để tìm tên. Mở file .srt gốc ở ô Nội dung rồi bấm lại.");
+  if (cues.length !== S.cues.length) throw new Error(`Bản gốc có ${cues.length} câu, bản dịch có ${S.cues.length} câu nên không ghép được để tìm tên.`);
+  S.source = cues; setCues(S.cues);
+}
+action("#suggest", "#suggest-note", async () => {
+  note("#suggest-note", "");
+  await applyOutput(); await ensureSource();
   await saveSettings();
   const pairs = (S.plainPairs || S.source.map((c, i) => [c.text, S.cues[i].text])).filter(([a, b]) => a && b);
   const r = await runJob("#job-suggest", post("/api/names-suggest", { pairs }));
   if (!r) return;
-  if (!r.pairs.length) return note("#translate-note", "AI không tìm thấy tên riêng nào.");
+  if (!r.pairs.length) return note("#suggest-note", "AI không tìm thấy tên riêng nào.");
   const m = mapRef();
   await Names.open(m?.lang || $("#set-target_lang").value, m?.domain, r.pairs);
 });
@@ -378,11 +397,11 @@ action("#mix-video", "#mix-note", () => mixExport({ kind: "video", cues: $("#mix
 // ── Trạng thái nút ──
 function refresh() {
   const out = $("#out-text").value.trim() !== "" || S.cues.length > 0;
-  $("#to-tts").disabled = $("#save-out").disabled = !out; $("#suggest").disabled = !out || !(S.source || S.plainPairs);
+  $("#to-tts").disabled = $("#save-out").disabled = !out; $("#suggest").disabled = !out || S.job["job-suggest"];
   const n = rows.filter((r) => r.pick.checked).length, busyRedo = S.job["job-redo"];
   $("#redo-picked").textContent = `Dịch lại câu đã chọn (${n})`;
   $("#redo-picked").disabled = !n || !S.source || busyRedo; $("#redo-all").disabled = !S.source || busyRedo;
-  $("#source-info").textContent = S.source ? "Dịch lại từ bản gốc bằng cấu hình AI ở tab 1. Tích vào câu để chỉ dịch lại câu đó." : "Cần phụ đề gốc để dịch lại. Mở file .srt gốc có cùng số câu.";
+  $("#source-info").textContent = S.source ? "Dịch lại từ bản gốc bằng cấu hình AI ở tab Cài đặt. Tích vào câu để chỉ dịch lại câu đó." : "Cần phụ đề gốc để dịch lại. Mở file .srt gốc có cùng số câu.";
   $("#tts-export").disabled = !S.track || S.job["job-export"]; $("#to-mixer").disabled = !S.track; $("#save-cues").disabled = !S.cues.length;
   $("[name=track][value=tts]").disabled = !S.track; $("[name=track][value=mix]").disabled = !S.mix;
   const ready = S.media && S.track;
