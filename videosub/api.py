@@ -1,0 +1,495 @@
+"""HTTP API cho UI. Chỉ phục vụ localhost, một người dùng."""
+from __future__ import annotations
+
+import re
+import shutil
+import time
+import uuid
+from pathlib import Path
+from typing import Literal
+from urllib.parse import urlsplit
+
+import soundfile as sf
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from . import config, jobs, llm, media, mixer, model_check, names, srt, timeline, translator, tts
+from .jobs import Job, UserError
+
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+LANG = r"^[A-Za-z]{2,4}(-[A-Za-z0-9]{2,8})?$"
+
+app = FastAPI(title="video-subtitle", docs_url=None, redoc_url=None, openapi_url=None)
+_files: dict[str, Path] = {}      # token -> file được phép tải
+_media: dict[str, dict] = {}      # id -> {path, name, info}
+_tracks: dict[str, dict] = {}     # id -> {path, duration, media}
+
+
+@app.middleware("http")
+async def local_only(request: Request, call_next):
+    """Chặn DNS rebinding (Host lạ) và trang web khác gọi vào app (Origin lạ)."""
+    host = request.headers.get("host", "")
+    origin = request.headers.get("origin")
+    try:
+        ok = urlsplit(f"//{host}").hostname in LOCAL_HOSTS and (origin is None or urlsplit(origin).netloc == host)
+    except ValueError:
+        ok = False
+    if not ok:
+        return JSONResponse({"detail": "Chỉ chấp nhận truy cập từ localhost."}, 403)
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
+@app.exception_handler(UserError)
+async def user_error(_: Request, e: UserError):
+    return JSONResponse({"detail": config.redact(str(e))}, 400)
+
+
+def _token(path: Path) -> str:
+    token = uuid.uuid4().hex
+    _files[token] = path
+    return token
+
+
+def _get(store: dict, key: str, what: str):
+    if key not in store:
+        raise UserError(f"{what} không còn trong phiên này (app đã khởi động lại?). Hãy chọn hoặc tạo lại.")
+    return store[key]
+
+
+def _started(kind: str, fn) -> dict:
+    return {"job": jobs.start(kind, fn).id}
+
+
+class CueIn(BaseModel):
+    index: int
+    start: int = Field(ge=0)
+    end: int = Field(ge=0)
+    text: str
+
+    def cue(self) -> srt.Cue:
+        return srt.Cue(self.index, self.start, self.end, self.text)
+
+
+# ── Trạng thái, cấu hình, job, file ──────────────────────────────────────────
+
+@app.get("/api/state")
+def state() -> dict:
+    return {"translator_problem": translator.problem(),
+            "models": {m: model_check.available(m) for m in model_check.MODELS}}
+
+
+class SettingsIn(BaseModel):
+    base_url: str = Field(max_length=2000)
+    model: str = Field(max_length=300)
+    temperature: float = Field(ge=0, le=2)
+    timeout: int = Field(ge=5, le=1200)
+    batch_size: int = Field(ge=1, le=200)
+    system_prompt: str = Field(max_length=20000)
+    source_lang: str = Field(pattern=LANG)
+    target_lang: str = Field(pattern=LANG)
+    api_key: str | None = None  # None: giữ key đang lưu; "": xóa
+
+
+@app.get("/api/settings")
+def get_settings() -> dict:
+    return config.public_settings()
+
+
+@app.put("/api/settings")
+def put_settings(body: SettingsIn) -> dict:
+    llm.endpoint(body.base_url)
+    values = body.model_dump(exclude={"api_key"})
+    if not values["system_prompt"].strip():
+        values["system_prompt"] = config.DEFAULT_PROMPT
+    config.save_settings(values, body.api_key)
+    return config.public_settings()
+
+
+@app.post("/api/llm/test")
+def llm_test() -> dict:
+    return llm.test(config.settings(), config.api_key()[0])
+
+
+@app.get("/api/jobs/{job_id}")
+def get_job(job_id: str) -> dict:
+    if not (job := jobs.get(job_id)):
+        raise HTTPException(404, "Không có job này.")
+    return job.public()
+
+
+@app.post("/api/jobs/{job_id}/cancel")
+def cancel_job(job_id: str) -> dict:
+    if job := jobs.get(job_id):
+        job.cancel()
+    return {"ok": True}
+
+
+@app.get("/api/file/{token}")
+def get_file(token: str, download: str | None = None):
+    path = _files.get(token)
+    if not path or not path.exists():
+        raise HTTPException(404, "File không còn.")
+    if download is not None:
+        return FileResponse(path, filename=path.name)
+    return FileResponse(path)
+
+
+# ── Dịch ─────────────────────────────────────────────────────────────────────
+
+class TextIn(BaseModel):
+    text: str = Field(max_length=20_000_000)
+
+
+@app.post("/api/srt/parse")
+def parse_srt(body: TextIn) -> dict:
+    return {"cues": [c.dict() for c in srt.parse(body.text)]}
+
+
+@app.post("/api/srt/dump", response_class=PlainTextResponse)
+def dump_srt(cues: list[CueIn]) -> str:
+    return srt.dump([c.cue() for c in cues])
+
+
+class MapRef(BaseModel):
+    lang: str
+    domain: str
+
+
+class TranslateIn(BaseModel):
+    text: str | None = Field(None, max_length=20_000_000)  # text hoặc SRT ở tab Dịch
+    cues: list[CueIn] | None = None                        # dịch lại từ tab TTS
+    only: list[int] | None = None                          # vị trí các câu cần dịch lại
+    map: MapRef | None = None
+    use_cache: bool = True
+
+
+@app.post("/api/translate")
+def translate(body: TranslateIn) -> dict:
+    cfg, key = config.settings(), config.api_key()[0]
+    terms = names.parse(names.read(body.map.lang, body.map.domain))[0] if body.map else []
+    plain = None
+    if body.cues is not None:
+        cues = [c.cue() for c in body.cues]
+    else:
+        cues = srt.parse(body.text or "")
+        if not cues:
+            plain = body.text or ""
+            cues = srt.from_plain(plain)
+    if not cues:
+        raise UserError("Chưa có nội dung để dịch.")
+    pick = range(len(cues)) if body.only is None else sorted({i for i in body.only if 0 <= i < len(cues)})
+    subset = [cues[i] for i in pick]
+
+    def run(job: Job) -> dict:
+        r = translator.translate(job, subset, cfg, key, terms, use_cache=body.use_cache)
+        r["positions"] = list(pick)
+        r["untranslated"] = [pick[i] for i in r["untranslated"]]
+        r["source"] = [c.dict() for c in cues]
+        r["plain"] = None if plain is None else srt.to_plain([srt.Cue(**c) for c in r["cues"]], plain)
+        return r
+
+    return _started("translate", run)
+
+
+# ── Name map ─────────────────────────────────────────────────────────────────
+
+@app.get("/api/names")
+def names_list() -> dict:
+    return names.list_all()
+
+
+@app.get("/api/names/{lang}/{domain}")
+def names_read(lang: str, domain: str) -> dict:
+    return {"text": names.read(lang, domain)}
+
+
+class NameIn(BaseModel):
+    text: str
+    create: bool = False
+
+
+@app.put("/api/names/{lang}/{domain}")
+def names_save(lang: str, domain: str, body: NameIn) -> dict:
+    names.save(lang, domain, body.text, create=body.create)
+    return {"text": names.read(lang, domain)}
+
+
+class RenameIn(BaseModel):
+    name: str
+
+
+@app.post("/api/names/{lang}/{domain}/rename")
+def names_rename(lang: str, domain: str, body: RenameIn) -> dict:
+    names.rename(lang, domain, body.name)
+    return {"ok": True}
+
+
+@app.delete("/api/names/{lang}/{domain}")
+def names_delete(lang: str, domain: str) -> dict:
+    names.delete(lang, domain)
+    return {"ok": True}
+
+
+class SuggestIn(BaseModel):
+    pairs: list[tuple[str, str]]
+
+
+@app.post("/api/names-suggest")
+def names_suggest(body: SuggestIn) -> dict:
+    cfg, key = config.settings(), config.api_key()[0]
+    return _started("suggest", lambda job: {"pairs": llm.suggest_names(job, body.pairs, cfg, key)})
+
+
+# ── Video ────────────────────────────────────────────────────────────────────
+
+def _register(job: Job, path: Path, name: str) -> dict:
+    info = media.probe(path)
+    view = path
+    if not media.playable(info):
+        view = config.WORK_DIR / f"{uuid.uuid4().hex}.proxy.mp4"
+        media.make_proxy(job, path, info, view)
+    media_id = uuid.uuid4().hex
+    _media[media_id] = {"path": path, "name": Path(name).stem, "info": info}
+    return {"id": media_id, "name": name, "info": info, "url": f"/api/file/{_token(view)}", "proxy": view != path}
+
+
+@app.post("/api/media/upload")
+async def media_upload(request: Request, name: str) -> dict:
+    ext = Path(name).suffix.lower()
+    if not re.fullmatch(r"\.[a-z0-9]{1,5}", ext):
+        ext = ".bin"
+    path = config.WORK_DIR / f"{uuid.uuid4().hex}{ext}"
+    size = int(request.headers.get("content-length") or 0)
+    if size and shutil.disk_usage(config.WORK_DIR).free < size + 500_000_000:
+        raise UserError("Ổ đĩa không đủ chỗ cho video này. Hãy nhập đường dẫn file thay vì upload.")
+    try:
+        with path.open("wb") as f:
+            async for chunk in request.stream():
+                f.write(chunk)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+    return _started("media", lambda job: _register(job, path, Path(name).name))
+
+
+class PathIn(BaseModel):
+    path: str
+
+
+@app.post("/api/media/open")
+def media_open(body: PathIn) -> dict:
+    path = Path(body.path.strip().strip("'\"").removeprefix("file://")).expanduser()
+    if not path.is_absolute() or not path.is_file():
+        raise UserError("Không thấy file. Hãy nhập đường dẫn đầy đủ, ví dụ /home/ten/phim.mp4")
+    return _started("media", lambda job: _register(job, path, path.name))
+
+
+# ── TTS ──────────────────────────────────────────────────────────────────────
+
+class VoiceIn(BaseModel):
+    model: Literal["v3turbo", "v3nano"] = "v3turbo"
+    voice: str = ""
+    temperature: float = Field(0.8, ge=0.1, le=1.5)
+
+    def params(self) -> dict:
+        return {"temperature": self.temperature} if self.model == "v3turbo" else {}
+
+
+@app.post("/api/tts/voices")
+def tts_voices(body: VoiceIn) -> dict:
+    return _started("voices", lambda job: tts.voices(job, body.model))
+
+
+class PreviewIn(VoiceIn):
+    text: str = Field(max_length=2000)
+    force: bool = False
+
+
+@app.post("/api/tts/preview")
+def tts_preview(body: PreviewIn) -> dict:
+    def run(job: Job) -> dict:
+        job.update(message="Đang đọc thử…")
+        path = tts.clip(job, body.model, body.voice, body.text, body.params(), preview=True, force=body.force)
+        if not path:
+            raise UserError("Câu này không có chữ nào để đọc.")
+        return {"url": f"/api/file/{_token(path)}", "duration": sf.info(path).duration}
+
+    return _started("preview", run)
+
+
+@app.get("/api/tts/preview-cache")
+def cache_size() -> dict:
+    return tts.preview_cache_size()
+
+
+@app.delete("/api/tts/preview-cache")
+def cache_clear() -> dict:
+    tts.clear_preview_cache()
+    return tts.preview_cache_size()
+
+
+class RenderIn(VoiceIn):
+    cues: list[CueIn] = Field(min_length=1, max_length=10000)
+    media: str | None = None
+    mode: Literal["speed_push", "speed_cut", "push", "auto"] = "speed_push"
+    max_speed: float = Field(1.5, ge=1, le=3)
+
+
+@app.post("/api/tts/render")
+def tts_render(body: RenderIn) -> dict:
+    cues = [c.cue() for c in body.cues]
+    video = _get(_media, body.media, "Video") if body.media else None
+    duration = video["info"]["duration"] if video else max(c.end for c in cues) / 1000 + 0.5
+
+    def run(job: Job) -> dict:
+        t0 = time.monotonic()
+        clips: list[Path | None] = []
+        for n, c in enumerate(cues):
+            job.check()
+            eta = ""
+            if n >= 3:
+                left = (time.monotonic() - t0) / n * (len(cues) - n)
+                eta = f", còn khoảng {int(left // 60)}:{int(left % 60):02}"
+            job.update(0.95 * n / len(cues), f"Đang đọc câu {n + 1}/{len(cues)}{eta}")
+            try:
+                clips.append(tts.clip(job, body.model, body.voice, c.text, body.params(), preview=False))
+            except (UserError, jobs.Cancelled):
+                raise
+            except Exception as e:
+                raise UserError(f"Lỗi khi đọc câu {c.index}: {e}") from e
+        sr, lengths = 48_000, []
+        for p in clips:
+            if p:
+                x, sr = timeline.load_clip(p)
+                lengths.append(len(x))
+            else:
+                lengths.append(0)
+        if not any(lengths):
+            raise UserError("Phụ đề không có câu nào để đọc.")
+        total = round(duration * sr)
+        placed = timeline.plan(cues, lengths, sr, total, body.mode, body.max_speed)
+
+        def progress(n: int) -> None:
+            job.check()
+            job.update(0.95 + 0.05 * n / len(placed), "Đang ghép vào timeline…")
+
+        track_id = uuid.uuid4().hex
+        path = config.WORK_DIR / f"{track_id}.wav"
+        timeline.write_track(path, placed, lambda i: timeline.load_clip(clips[i])[0], sr, total, progress)
+        _tracks[track_id] = {"path": path, "duration": total / sr, "media": body.media}
+        return {"track": track_id, "url": f"/api/file/{_token(path)}", "duration": total / sr,
+                "seconds": round(time.monotonic() - t0, 1),
+                "report": [{"cue": p.cue, "at": p.at / sr, "speed": p.speed, "shift": round(p.shift, 2),
+                            "cut": round(p.cut, 2), "flags": p.flags} for p in placed]}
+
+    return _started("render", run)
+
+
+def _output(stem: str, ext: str) -> Path:
+    """Tên file mới trong output/, không ghi đè bản cũ."""
+    stem = re.sub(r"[^\w\-. ]", "_", stem).strip(". ")[:100] or "output"
+    n = 1
+    while (path := config.OUTPUT_DIR / (f"{stem}.{ext}" if n == 1 else f"{stem} ({n}).{ext}")).exists():
+        n += 1
+    return path
+
+
+def _export(job: Job, stem: str, ext: str, make) -> dict:
+    """Ghi vào work/ trước, xong mới đưa sang output/, để không để lại file dở dang."""
+    tmp = config.WORK_DIR / f"{uuid.uuid4().hex}.{ext}"
+    try:
+        make(tmp)
+        out = _output(stem, ext)
+        tmp.replace(out)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return {"url": f"/api/file/{_token(out)}", "path": str(out), "name": out.name}
+
+
+class ExportIn(BaseModel):
+    track: str
+    format: Literal["wav", "flac", "mp3", "m4a"] = "wav"
+
+
+@app.post("/api/tts/export")
+def tts_export(body: ExportIn) -> dict:
+    track = _get(_tracks, body.track, "Track TTS")
+    stem = _media[track["media"]]["name"] if track["media"] else "tts"
+    return _started("export", lambda job: _export(
+        job, f"{stem}.tts", body.format,
+        lambda out: media.convert_audio(job, track["path"], out, body.format, track["duration"])))
+
+
+# ── Mixer ────────────────────────────────────────────────────────────────────
+
+class MixIn(BaseModel):
+    track: str
+    media: str
+    highpass: int = Field(80, ge=0, le=1000)
+    denoise: float = Field(10, ge=0, le=40)
+    background_db: float = Field(-3, ge=-60, le=12)
+    voice_db: float = Field(0, ge=-30, le=12)
+    duck_db: float = Field(10, ge=0, le=19)
+    start: float = Field(0, ge=0)
+    kind: Literal["audio", "video"] = "audio"
+    format: Literal["wav", "flac", "mp3", "m4a"] = "wav"
+    cues: list[CueIn] | None = None  # phụ đề mềm kèm theo video
+
+    def options(self) -> dict:
+        return self.model_dump(include={"highpass", "denoise", "background_db", "voice_db", "duck_db"})
+
+    def sources(self) -> tuple[dict, dict]:
+        video, track = _get(_media, self.media, "Video"), _get(_tracks, self.track, "Track TTS")
+        if abs(track["duration"] - video["info"]["duration"]) > 0.05:
+            raise UserError("Track TTS được tạo cho video khác. Hãy tạo lại track ở tab TTS với video này.")
+        return video, track
+
+
+@app.post("/api/mix/preview")
+def mix_preview(body: MixIn) -> dict:
+    video, track = body.sources()
+    start = min(body.start, max(0.0, video["info"]["duration"] - 1))
+    length = min(30.0, video["info"]["duration"] - start)
+
+    def run(job: Job) -> dict:
+        out = config.WORK_DIR / f"{uuid.uuid4().hex}.wav"
+        mixer.mix_audio(job, video["path"], video["info"], track["path"], body.options(), out, "wav", start, length)
+        return {"url": f"/api/file/{_token(out)}", "start": start, "length": length}
+
+    return _started("mix", run)
+
+
+@app.post("/api/mix/export")
+def mix_export(body: MixIn) -> dict:
+    video, track = body.sources()
+    path, info, opts = video["path"], video["info"], body.options()
+
+    def run(job: Job) -> dict:
+        if body.kind == "audio":
+            return {"kind": "audio", **_export(job, f"{video['name']}.mix", body.format, lambda out: mixer.mix_audio(
+                job, path, info, track["path"], opts, out, body.format))}
+        subs = None
+        try:
+            if body.cues:
+                subs = config.WORK_DIR / f"{uuid.uuid4().hex}.srt"
+                subs.write_text(srt.dump([c.cue() for c in body.cues]), encoding="utf-8")
+            return {"kind": "video", **_export(job, f"{video['name']}.vi", mixer.video_ext(info), lambda out: mixer.mix_video(
+                job, path, info, track["path"], opts, out, subs))}
+        finally:
+            if subs:
+                subs.unlink(missing_ok=True)
+
+    return _started("mix", run)
+
+
+def clean_work_dir(max_age_s: int = 24 * 3600) -> None:
+    for f in config.WORK_DIR.iterdir():
+        if f.is_file() and time.time() - f.stat().st_mtime > max_age_s:
+            f.unlink(missing_ok=True)
+
+
+app.mount("/", StaticFiles(directory=config.STATIC_DIR, html=True), name="static")

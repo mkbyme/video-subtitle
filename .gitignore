@@ -13,3 +13,12 @@ preview_cache/
 .cache/
 *.wav
 *.mp3
+*.flac
+*.m4a
+
+# Local tools, config, results
+.tools/
+output/
+config.local.json
+.env
+.pytest_cache/

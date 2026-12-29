@@ -1,0 +1,10 @@
+# Triều đại, nhân vật lịch sử Trung Quốc
+唐=Đường
+宋=Tống
+大唐=Đại Đường
+长安=Trường An
+洛阳=Lạc Dương
+李世民=Lý Thế Dân
+武则天=Võ Tắc Thiên
+诸葛亮=Gia Cát Lượng
+曹操=Tào Tháo

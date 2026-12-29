@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dịch phụ đề · TTS · Mixer</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Video Subtitle</h1>
+  <nav role="tablist">
+    <button role="tab" data-tab="translate" aria-selected="true">1. Dịch</button>
+    <button role="tab" data-tab="tts" aria-selected="false">2. TTS &amp; Video</button>
+    <button role="tab" data-tab="mixer" aria-selected="false">3. Mixer</button>
+  </nav>
+</header>
+<div id="banner" class="notice warn" hidden></div>
+
+<main id="view-translate" class="cols">
+  <section class="card">
+    <h2>Nội dung</h2>
+    <div class="row">
+      <label class="btn">Mở file .srt<input type="file" id="src-file" accept=".srt,.txt" hidden></label>
+      <span id="src-info" class="muted">Dán phụ đề .srt hoặc text thường vào ô dưới</span>
+    </div>
+    <textarea id="src-text" class="big" spellcheck="false" aria-label="Nội dung gốc" placeholder="1&#10;00:00:01,000 --> 00:00:02,500&#10;你好"></textarea>
+    <div class="row">
+      <label>Từ <select id="set-source_lang"></select></label>
+      <label>sang <select id="set-target_lang"></select></label>
+      <label>Bộ name <select class="map-select"></select></label>
+      <button class="open-names">Quản lý name</button>
+    </div>
+    <div class="row">
+      <button id="translate" class="primary">Dịch</button>
+      <label class="check"><input type="checkbox" id="no-cache"> Dịch mới, bỏ qua cache</label>
+    </div>
+    <div id="job-translate" class="job" hidden></div>
+    <div id="translate-note" class="notice" hidden></div>
+    <h2>Bản dịch</h2>
+    <textarea id="out-text" class="big" spellcheck="false" aria-label="Bản dịch" placeholder="Kết quả sẽ hiện ở đây, sửa trực tiếp được"></textarea>
+    <div class="row">
+      <button id="to-tts" class="primary" disabled>Chuyển sang TTS</button>
+      <button id="save-out" disabled>Tải về</button>
+      <button id="suggest" disabled>Gợi ý tên từ bản dịch</button>
+    </div>
+    <div id="job-suggest" class="job" hidden></div>
+  </section>
+
+  <section class="card">
+    <h2>AI dịch (OpenAI-compatible)</h2>
+    <label class="field">Endpoint / Base URL
+      <input id="set-base_url" list="urls" spellcheck="false">
+      <datalist id="urls">
+        <option value="https://api.openai.com/v1">OpenAI</option>
+        <option value="https://openrouter.ai/api/v1">OpenRouter</option>
+        <option value="http://localhost:11434/v1">Ollama</option>
+        <option value="http://localhost:8000/v1">vLLM</option>
+      </datalist>
+    </label>
+    <label class="field">API key
+      <span class="row tight"><input id="api-key" type="password" autocomplete="off" spellcheck="false"><button id="clear-key">Xóa key</button></span>
+      <small id="key-info" class="muted"></small>
+    </label>
+    <label class="field">Model <input id="set-model" spellcheck="false" placeholder="ví dụ: gpt-4o-mini, qwen3"></label>
+    <div class="grid3">
+      <label class="field">Temperature <input id="set-temperature" type="number" min="0" max="2" step="0.1"></label>
+      <label class="field">Timeout (giây) <input id="set-timeout" type="number" min="5" max="1200"></label>
+      <label class="field">Số dòng / lần gọi <input id="set-batch_size" type="number" min="1" max="200"></label>
+    </div>
+    <label class="field">System prompt <textarea id="set-system_prompt" rows="12"></textarea></label>
+    <div class="row">
+      <button id="save-settings">Lưu cấu hình</button>
+      <button id="test-llm">Test kết nối</button>
+      <button id="reset-prompt">Khôi phục prompt mặc định</button>
+    </div>
+    <div id="llm-note" class="notice" hidden></div>
+  </section>
+</main>
+
+<main id="view-media" class="cols" hidden>
+  <section class="card">
+    <div class="row">
+      <label class="btn">Chọn video<input type="file" id="video-file" accept="video/*,.mkv" hidden></label>
+      <input id="video-path" class="grow" placeholder="hoặc dán đường dẫn file trên máy, rồi Enter" spellcheck="false" aria-label="Đường dẫn video">
+      <button id="video-open">Mở</button>
+    </div>
+    <div id="job-media" class="job" hidden></div>
+    <div id="stage">
+      <video id="video" controls controlslist="nofullscreen" playsinline></video>
+      <div id="overlay"></div>
+    </div>
+    <div class="row">
+      <span id="track-switch" class="seg" role="radiogroup" aria-label="Track đang nghe">
+        <label><input type="radio" name="track" value="orig" checked> Âm gốc</label>
+        <label><input type="radio" name="track" value="tts" disabled> TTS</label>
+        <label><input type="radio" name="track" value="mix" disabled> Mix</label>
+      </span>
+      <label class="check"><input type="checkbox" id="show-sub" checked> Hiện phụ đề</label>
+      <button id="fullscreen">Toàn màn hình</button>
+      <span id="video-info" class="muted"></span>
+    </div>
+    <audio id="alt" preload="auto"></audio>
+    <div class="row">
+      <h2 class="grow">Phụ đề <span id="cue-count" class="muted"></span></h2>
+      <label class="btn">Mở .srt đã dịch<input type="file" id="cue-file" accept=".srt" hidden></label>
+      <button id="save-cues">Tải .srt</button>
+    </div>
+    <div id="cues"></div>
+  </section>
+
+  <div>
+  <section class="card tab-tts">
+    <h2>Giọng đọc</h2>
+    <label class="field">Model
+      <select id="tts-model">
+        <option value="v3turbo">v3 Turbo: hay hơn, 48 kHz</option>
+        <option value="v3nano">v3 Nano: nhanh hơn, kém hay hơn, 24 kHz</option>
+      </select></label>
+    <label class="field">Voice
+      <span class="row tight"><select id="voice" class="grow"></select><button id="voices-refresh">Làm mới</button></span></label>
+    <label class="field" id="temp-field">Độ biến hóa <span class="row tight"><input id="tts-temp" type="range" min="0.1" max="1.5" step="0.1" value="0.8" class="grow"><output></output></span></label>
+    <label class="field">Câu nghe thử <textarea id="sample" rows="2">Xin chào, đây là giọng đọc thử cho phụ đề của bạn.</textarea></label>
+    <div class="row">
+      <button id="preview" class="primary">Nghe thử</button>
+      <button id="preview-force" title="Bỏ bản đã cache và đọc lại">Đọc lại khác đi</button>
+      <button id="cache-clear">Xóa cache nghe thử</button>
+      <span id="cache-info" class="muted"></span>
+    </div>
+    <audio id="sample-audio" controls hidden></audio>
+    <div id="job-voice" class="job" hidden></div>
+  </section>
+  <section class="card tab-tts">
+    <h2>Tạo track tiếng Việt</h2>
+    <label class="field">Khi câu đọc dài hơn khung thời gian
+      <select id="fit-mode">
+        <option value="speed_push">Tăng tốc rồi mới lùi</option>
+        <option value="speed_cut">Tăng tốc rồi cắt</option>
+        <option value="push">Không tăng tốc, chỉ lùi</option>
+        <option value="auto">Auto: tự tăng tốc cho vừa khung phụ đề</option>
+      </select>
+      <small id="fit-help" class="muted"></small></label>
+    <label class="field" id="speed-field">Tốc độ tối đa <span class="row tight"><input id="max-speed" type="range" min="1" max="3" step="0.1" value="1.5" class="grow"><output></output></span></label>
+    <button id="render" class="primary">Tạo track TTS</button>
+    <div id="job-render" class="job" hidden></div>
+    <div id="render-note" class="notice" hidden></div>
+    <div id="report"></div>
+    <div class="row">
+      <label>Xuất <select id="tts-format"><option>wav</option><option>flac</option><option>mp3</option><option>m4a</option></select></label>
+      <button id="tts-export" disabled>Xuất audio</button>
+      <button id="to-mixer" disabled>Sang Mixer</button>
+    </div>
+    <div id="job-export" class="job" hidden></div>
+    <div id="export-note" class="notice" hidden></div>
+  </section>
+  <section class="card tab-tts">
+    <h2>Dịch lại nhanh</h2>
+    <p id="source-info" class="muted"></p>
+    <div class="row">
+      <label>Bộ name <select class="map-select"></select></label>
+      <button class="open-names">Quản lý name</button>
+      <label class="btn">Mở .srt gốc<input type="file" id="source-file" accept=".srt" hidden></label>
+    </div>
+    <div class="row">
+      <button id="redo-all">Dịch lại tất cả</button>
+      <button id="redo-picked" disabled>Dịch lại câu đã chọn (0)</button>
+    </div>
+    <div id="job-redo" class="job" hidden></div>
+    <div id="redo-note" class="notice" hidden></div>
+  </section>
+
+  <section class="card tab-mixer">
+    <h2>Trộn âm nền và TTS</h2>
+    <p id="mix-need" class="notice"></p>
+    <label class="field">Giảm noise nền (dB) <span class="row tight"><input data-mix="denoise" type="range" min="0" max="40" step="1" value="10" class="grow"><output></output></span></label>
+    <label class="field">Lọc tiếng ù, tần số dưới (Hz) <span class="row tight"><input data-mix="highpass" type="range" min="0" max="400" step="10" value="80" class="grow"><output></output></span></label>
+    <label class="field">Âm lượng nền (dB) <span class="row tight"><input data-mix="background_db" type="range" min="-40" max="12" step="1" value="-3" class="grow"><output></output></span></label>
+    <label class="field">Hạ nền khi có giọng đọc (dB) <span class="row tight"><input data-mix="duck_db" type="range" min="0" max="19" step="1" value="10" class="grow"><output></output></span></label>
+    <label class="field">Âm lượng TTS (dB) <span class="row tight"><input data-mix="voice_db" type="range" min="-30" max="12" step="1" value="0" class="grow"><output></output></span></label>
+    <button id="mix-preview" class="primary">Nghe thử 30 giây từ vị trí đang xem</button>
+    <h2>Xuất file</h2>
+    <div class="row">
+      <button id="mix-video">Xuất video</button>
+      <label class="check"><input type="checkbox" id="mix-subs" checked> Kèm phụ đề (bật/tắt được)</label>
+    </div>
+    <div class="row">
+      <button id="mix-audio">Xuất audio</button>
+      <select id="mix-format" aria-label="Định dạng audio"><option>wav</option><option>flac</option><option>mp3</option><option>m4a</option></select>
+    </div>
+    <div id="job-mix" class="job" hidden></div>
+    <div id="mix-note" class="notice" hidden></div>
+  </section>
+  </div>
+</main>
+
+<dialog id="names">
+  <div class="row">
+    <h2 class="grow">Quản lý name</h2>
+    <button id="nm-close">Đóng</button>
+  </div>
+  <div class="row">
+    <label>Ngôn ngữ <select id="nm-lang"></select></label>
+    <label>Bộ <select id="nm-domain"></select></label>
+    <button id="nm-new">Tạo mới</button>
+    <button id="nm-copy">Nhân bản</button>
+    <button id="nm-rename">Đổi tên</button>
+    <button id="nm-delete" class="danger">Xóa</button>
+  </div>
+  <form id="nm-ask" class="row notice" hidden>
+    <label class="grow"><span></span> <input maxlength="64" placeholder="ví dụ: kiem_hiep"></label>
+    <button class="primary">OK</button><button type="button">Hủy</button>
+  </form>
+  <div id="nm-suggest" hidden></div>
+  <div class="row">
+    <span class="seg" role="radiogroup" aria-label="Kiểu hiển thị">
+      <label><input type="radio" name="nm-mode" value="table" checked> Bảng</label>
+      <label><input type="radio" name="nm-mode" value="text"> Text</label>
+    </span>
+    <input id="nm-search" class="grow" placeholder="Tìm tên…" aria-label="Tìm tên">
+    <label class="btn">Nhập file<input type="file" id="nm-file" accept=".txt" hidden></label>
+    <select id="nm-import-mode" aria-label="Cách nhập file"><option value="merge">Gộp vào bộ này</option><option value="replace">Thay thế toàn bộ</option></select>
+    <button id="nm-download">Tải về</button>
+  </div>
+  <div id="nm-table"><table><thead><tr><th>Tên gốc</th><th>Tên dịch</th><th></th></tr></thead><tbody></tbody></table>
+    <button id="nm-add">+ Thêm dòng</button></div>
+  <textarea id="nm-text" spellcheck="false" hidden aria-label="Nội dung Key=Value"></textarea>
+  <div id="nm-issues" class="notice warn" hidden></div>
+  <div class="row">
+    <span id="nm-status" class="grow muted"></span>
+    <button id="nm-save" class="primary">Lưu</button>
+  </div>
+</dialog>
+<script src="names.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

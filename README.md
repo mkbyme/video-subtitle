@@ -1,3 +1,78 @@
+# Video Subtitle: dịch SRT, đọc tiếng Việt, trộn âm thanh
+
+Web app chạy trên máy bạn, gồm 3 tab nối tiếp nhau: **Dịch → TTS & Video → Mixer**.
+
+## Cài đặt và chạy
+
+Cần sẵn: Python >= 3.10 (có `venv`), `ffmpeg`, `curl`, và hai thư mục `subtitle-translator/`, `VieNeu-TTS/` nằm trong thư mục gốc.
+
+```bash
+bash setup.sh    # một lần: tạo .venv, tải Node 24 vào .tools/ nếu máy chưa có, cài thư viện, tải model TTS
+bash run.sh      # mở http://127.0.0.1:7870
+```
+
+- `bash run.sh --port 8000`: đổi cổng.
+- `bash run.sh --skip-model`: chạy khi chưa tải model TTS.
+- `bash setup.sh --no-model`: cài đặt nhưng chưa tải model.
+
+## Cấu hình AI dịch
+
+Nhập ở tab Dịch. Dùng được mọi API theo chuẩn OpenAI chat completions:
+
+| Dịch vụ | Base URL |
+| --- | --- |
+| OpenAI | `https://api.openai.com/v1` |
+| OpenRouter | `https://openrouter.ai/api/v1` |
+| Ollama | `http://localhost:11434/v1` |
+| vLLM | `http://localhost:8000/v1` |
+
+API key (server local thường không cần) lấy theo thứ tự:
+
+1. Key nhập trên giao diện, lưu trong `config.local.json` (chỉ tài khoản của bạn đọc được, không bị commit).
+2. Biến môi trường `VIDEOSUB_API_KEY`, rồi `OPENAI_API_KEY`.
+
+Key không hiện lại đầy đủ trên giao diện và không ghi vào log.
+
+## Bộ name (map tên riêng)
+
+Mỗi bộ là một file `name/<ngôn ngữ đích>/<chủ đề>.txt`, ví dụ `name/vi/lich_su.txt`:
+
+```
+# dòng bắt đầu bằng # là ghi chú
+Jin=Lý
+Tang=Đường
+```
+
+Bấm **Quản lý name** để tạo và sửa (dạng bảng hoặc text), nhập từ file. Sau khi dịch, **Gợi ý tên từ bản dịch** nhờ AI rút ra các tên; bạn duyệt rồi mới lưu.
+
+## Khớp giọng đọc với video
+
+| Chế độ | Khi câu đọc dài hơn khung thời gian |
+| --- | --- |
+| Tăng tốc rồi mới lùi | Dùng khoảng lặng, tăng tốc đến mức tối đa, còn thừa thì lùi câu sau |
+| Tăng tốc rồi cắt | Như trên, nhưng cắt phần thừa thay vì lùi |
+| Không tăng tốc, chỉ lùi | Giữ giọng tự nhiên, có thể lệch dần |
+| Auto | Mỗi câu tự nhanh vừa đủ theo khung của phụ đề, tối đa 3x |
+
+File xuất ra nằm trong `output/`, không ghi đè file cũ.
+
+## Lưu ý khi chạy local
+
+- Không có GPU NVIDIA thì TTS chạy bằng CPU: đo trên Ryzen 7 5825U, v3 Turbo cần khoảng 1,5 giây để tạo 1 giây giọng đọc, v3 Nano khoảng 0,35 giây (nhưng kém hay hơn). Clip đã đọc được cache, nên sửa vài câu rồi tạo lại sẽ nhanh.
+- Model TTS chiếm khoảng 1,5 GB RAM.
+- WAV và FLAC dài đúng từng mẫu so với video. MP3 và M4A có thể dài hơn vài chục mili giây do bộ mã hóa.
+- Mixer giảm noise và hạ âm nền, không tách lời thoại khỏi nhạc. Giọng gốc vẫn nghe nhỏ phía sau.
+- Video định dạng trình duyệt không phát được (HEVC, MKV, AVI…) sẽ được tạo bản xem trước. File xuất vẫn dùng hình gốc, không nén lại.
+- Video lớn: dán đường dẫn file thay vì upload để khỏi tốn thêm dung lượng.
+- App chỉ nhận truy cập từ chính máy này và dành cho một người dùng.
+- Danh sách video và track mất khi tắt app; phụ đề được trình duyệt nhớ lại. File tạm trong `.cache/work` tự xóa sau 24 giờ, tính từ lần mở app kế tiếp.
+
+## Phát triển
+
+`.venv/bin/pytest` chạy toàn bộ test (gồm CLI dịch thật với server giả và ffmpeg thật).
+
+---
+
 # Yêu cầu xây dựng Web Tool dịch SRT, TTS tiếng Việt và Mixer âm thanh
 
 Hãy xây dựng một ứng dụng web chạy bằng Python qua terminal (khởi chạy bằng `bash run.sh`, bên trong gọi `app.py`), tận dụng và tích hợp sẵn hai module đang có trong workspace hiện tại:
@@ -9,25 +84,28 @@ Trước khi code, hãy kiểm tra cấu trúc, dependencies và cách gọi API
 
 ## Kiến trúc giao diện (3 Tab chính)
 
-### 1. Tab Dịch (Subtitle Translator + Name Map)
+### 1. Tab Dịch (Subtitle Translator + OpenAI-Compatible AI + Name Map)
 - **Input:** Nhập text trực tiếp hoặc upload file `.srt`.
-- **Bộ map tên riêng (ưu tiên áp dụng trước/khi dịch):**
+- **Cài đặt dịch AI (OpenAI-compatible):**
+  - Cho phép cấu hình **Endpoint / Base URL** (hỗ trợ mọi API chuẩn OpenAI-compatible như OpenAI, OpenRouter, Ollama, vLLM, proxy local...).
+  - Cho phép nhập **API Key** (mask trên UI, hỗ trợ đọc từ env/local config an toàn, không commit/log key).
+  - Cho phép nhập/chọn **Model**, `temperature`, `timeout`, số dòng/batch mỗi lần gọi và nút **Test kết nối**.
+  - Cho phép chỉnh **System Prompt** ở role dịch (giữ nguyên index & timestamp `.srt`, tuân thủ bảng map tên riêng), kèm nút khôi phục prompt mặc định.
+- **Bộ map tên riêng (ưu tiên áp dụng):**
   - Hỗ trợ định dạng `Key=Value` (ví dụ: `Jin=Lý`, `Tang=Đường`).
   - Cho phép upload/chỉnh sửa `map.txt` hoặc chọn bộ từ điển có sẵn qua **dropdown** trên UI.
   - Quét thư mục từ điển local theo ngôn ngữ đích và chủ đề, ví dụ:
     - `name/vi/lich_su.txt`
     - `name/vi/huyen_ao.txt`
-  - Hỗ trợ lưu/cập nhật map sau khi dịch qua dịch vụ Online/AI để tái sử dụng cho các lần sau.
+  - Hỗ trợ lưu/cập nhật map sau khi dịch qua AI để tái sử dụng cho các lần sau.
 - **Output:** File/nội dung `.srt` đã dịch, có thể chuyển thẳng sang Tab TTS hoặc tải về.
 
 ### 2. Tab TTS & Video Sync Preview
 - **Input phụ đề:** Nhận trực tiếp output từ Tab Dịch hoặc upload file `.srt` đã dịch.
-- **Chọn voice có sẵn từ `VieNeu-TTS`:**
-  - Tự động quét/liệt kê danh sách voice/speaker có sẵn của thư viện (và cho phép refresh nếu có voice mới).
-  - Hỗ trợ chọn voice mặc định hoặc gán voice theo từng đoạn/nhân vật nếu cần.
-- **Nghe thử realtime (Preview Voice) & Cache nhẹ:**
-  - Cho phép nhập câu mẫu ngắn (hoặc chọn nhanh 1 dòng từ `.srt` đang mở) để nghe thử ngay lập tức trước khi render toàn bộ file.
-  - Lưu cache audio nghe thử theo key (ví dụ: `hash(voice_id + text + speed/params)`) vào thư mục tạm/cache local (kèm nút **Xóa cache preview** nếu cần) để không phải tổng hợp lại nhiều lần khi bấm nghe thử cùng nội dung/giọng.
+- **Chọn voice & nghe thử realtime (VieNeu-TTS):**
+  - Tự động quét/liệt kê danh sách voice/speaker có sẵn của `VieNeu-TTS` (kèm nút refresh).
+  - Cho phép nhập câu mẫu hoặc chọn 1 dòng từ `.srt` để **nghe thử realtime** trước khi render toàn bộ.
+  - **Cache nhẹ cho preview voice:** Lưu cache theo key (`hash(voice_id + text + params)`) vào thư mục cache riêng (kèm nút xóa cache preview).
 - **Tổng hợp giọng nói:** Dùng `VieNeu-TTS` đọc từng dòng `.srt` sang tiếng Việt.
 - **Đối chiếu video gốc & sửa lỗi dịch:**
   - Cho phép chọn video gốc để phát và kiểm tra độ khớp phụ đề.
@@ -42,8 +120,7 @@ Trước khi code, hãy kiểm tra cấu trúc, dependencies và cách gọi API
 - Cho phép nghe thử và xuất file audio/video hoàn chỉnh.
 
 ## Yêu cầu kỹ thuật & bàn giao
-- Tổ chức code gọn theo module (dịch, dictionary/map, TTS wrapper, cache preview, timeline aligner, mixer, UI).
-- Tách riêng thư mục `preview_cache/` (hoặc `.cache/tts_preview/`) và đưa vào `.gitignore` (nếu có dùng git), có giới hạn/dọn dẹp cơ bản để tránh phình dung lượng.
-- Khi đọc mã nguồn `VieNeu-TTS`, tự map đúng tên tham số voice/speaker và cơ chế trả về audio/sample rate của thư viện.
+- Tổ chức code gọn theo module (dịch / OpenAI-compatible client, dictionary/map, TTS wrapper + preview cache, timeline aligner, mixer, UI).
 - Tạo `run.sh` (kiểm tra môi trường/venv nếu có, báo lỗi rõ ràng nếu thiếu `ffmpeg` hoặc model, chạy `python app.py`).
-- Ghi chú ngắn gọn cách cài đặt, cấu trúc thư mục `name/<lang>/<domain>.txt` và các giới hạn/điểm cần lưu ý khi chạy local.
+- Cập nhật `.gitignore` bỏ qua 2 module tham khảo `subtitle-translator/` và `VieNeu-TTS/` (cùng cache, output, venv).
+- Ghi chú ngắn gọn cách cài đặt, cấu trúc thư mục `name/<lang>/<domain>.txt`, cách cấu hình endpoint/API key và các giới hạn/điểm cần lưu ý khi chạy local.
