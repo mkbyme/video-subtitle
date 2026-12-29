@@ -48,7 +48,15 @@ jobs:
         run: |
           docker run --rm video-subtitle:test sh -c \
             'python -c "import vieneu, onnxruntime, videosub.api, vieneu_utils.phonemize_text" && ffmpeg -v error -version | head -1'
-          docker run --rm -v "$PWD/tests:/app/tests:ro" -v "$PWD/pytest.ini:/app/pytest.ini:ro" \
+          # FFmpeg tự build phải đọc được các loại video thường gặp.
+          docker run --rm video-subtitle:test ffmpeg -v error -decoders > decoders.txt
+          for d in h264 hevc vvc libdav1d vp8 vp9 mpeg2video mpeg4 wmv3 vc1 prores rv40 aac ac3 eac3 dca truehd opus vorbis wmav2; do
+            grep -qE "^ [A-Z.]{6} $d " decoders.txt || { echo "::error::FFmpeg thiếu decoder $d"; exit 1; }
+          done
+          # Image không có pytest: cài ở ngoài rồi gắn vào, để kiểm thử đúng image sẽ phát hành.
+          pip install -q --target "$RUNNER_TEMP/pytest" pytest
+          docker run --rm -v "$RUNNER_TEMP/pytest:/pytest:ro" -e PYTHONPATH=/pytest \
+            -v "$PWD/tests:/app/tests:ro" -v "$PWD/pytest.ini:/app/pytest.ini:ro" \
             video-subtitle:test python -m pytest -q -p no:cacheprovider
           docker run -d --name app -p 127.0.0.1:11080:11080 video-subtitle:test
           curl -sf --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:11080/api/state

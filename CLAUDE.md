@@ -15,6 +15,7 @@ bash install.sh                                # the README's curl one-liner: cl
 - `videosub/`: `api.py` (FastAPI routes), `jobs.py` (background jobs, cancellable subprocesses and coroutines), `translator.py` (Google and LLM translation), `llm.py` (HTTP errors, chat call, connection test, name suggestions), `names.py`, `srt.py`, `tts.py`, `timeline.py`, `media.py`, `mixer.py`, `config.py`.
 - `modules.txt` pins the upstream commits; `fetch-modules.sh` downloads them for both `setup.sh` and the `Dockerfile`.
 - The Docker image writes all data to `VIDEOSUB_DATA=/data`. `.github/workflows/docker.yml` tests it and pushes amd64 + arm64 to GHCR.
+- The image compiles its own FFmpeg with every decoder and demuxer but only the encoders and muxers the app writes: a new output format must be added to `Dockerfile` (configure names differ, e.g. `movtext`). It also leaves out `gradio`, `librosa` and `pytest`.
 - Without `VIDEOSUB_PASSWORD` only a localhost `Host` is accepted. With it, any host is, behind HTTP Basic.
 - `static/`: plain HTML/JS, no build step. `names.js` holds the shared helpers and the name manager; `app.js` holds the rest.
 - Long work returns `{"job": id}` and the UI polls `/api/jobs/{id}`. Raise `UserError` for messages meant for the user.
