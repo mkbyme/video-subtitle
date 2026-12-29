@@ -1,7 +1,10 @@
 """HTTP API cho UI. Chỉ phục vụ localhost, một người dùng."""
 from __future__ import annotations
 
+import base64
+import os
 import re
+import secrets
 import shutil
 import time
 import uuid
@@ -21,23 +24,38 @@ from .jobs import Job, UserError
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 LANG = r"^[A-Za-z]{2,4}(-[A-Za-z0-9]{2,8})?$"
 
+PASSWORD = os.environ.get("VIDEOSUB_PASSWORD", "")
+
 app = FastAPI(title="video-subtitle", docs_url=None, redoc_url=None, openapi_url=None)
 _files: dict[str, Path] = {}      # token -> file được phép tải
 _media: dict[str, dict] = {}      # id -> {path, name, info}
 _tracks: dict[str, dict] = {}     # id -> {path, duration, media}
 
 
+def _authorized(header: str) -> bool:
+    """HTTP Basic; tên đăng nhập nhập gì cũng được."""
+    scheme, _, value = header.partition(" ")
+    try:
+        given = base64.b64decode(value).partition(b":")[2]
+    except ValueError:
+        return False
+    return scheme.lower() == "basic" and secrets.compare_digest(given, PASSWORD.encode())
+
+
 @app.middleware("http")
 async def local_only(request: Request, call_next):
-    """Chặn DNS rebinding (Host lạ) và trang web khác gọi vào app (Origin lạ)."""
+    """Chặn trang web khác gọi vào app (Origin lạ). Không đặt mật khẩu thì chỉ nhận localhost (chặn cả
+    DNS rebinding); có mật khẩu thì nhận mọi địa chỉ nhưng phải đăng nhập."""
     host = request.headers.get("host", "")
     origin = request.headers.get("origin")
     try:
-        ok = urlsplit(f"//{host}").hostname in LOCAL_HOSTS and (origin is None or urlsplit(origin).netloc == host)
+        ok = (bool(PASSWORD) or urlsplit(f"//{host}").hostname in LOCAL_HOSTS) and (origin is None or urlsplit(origin).netloc == host)
     except ValueError:
         ok = False
     if not ok:
-        return JSONResponse({"detail": "Chỉ chấp nhận truy cập từ localhost."}, 403)
+        return JSONResponse({"detail": "Chỉ chấp nhận truy cập từ localhost. Muốn mở từ máy khác, đặt biến VIDEOSUB_PASSWORD."}, 403)
+    if PASSWORD and not _authorized(request.headers.get("authorization", "")):
+        return JSONResponse({"detail": "Cần đăng nhập."}, 401, {"WWW-Authenticate": 'Basic realm="video-subtitle", charset="UTF-8"'})
     response = await call_next(request)
     response.headers["Cache-Control"] = "no-cache"
     return response

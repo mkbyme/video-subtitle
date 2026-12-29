@@ -6,19 +6,23 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ```bash
 bash setup.sh                                  # venv, Node 24 in .tools/, yarn install, TTS model
-bash run.sh [--skip-model] [--port 7870]       # check environment, then python app.py
+PORT=11080 bash run.sh [--skip-model]          # check environment, then python app.py (one port for UI and API)
+bash install.sh                                # the README's curl one-liner: clone or update, setup, run
 .venv/bin/pytest                               # all tests (pytest.ini limits them to tests/)
 .venv/bin/pytest tests/test_core.py -k <name>  # single test
 ```
 
 - `videosub/`: `api.py` (FastAPI routes), `jobs.py` (background jobs, cancellable subprocesses), `translator.py` (runs the CLI), `llm.py` (connection test, name suggestions), `names.py`, `srt.py`, `tts.py`, `timeline.py`, `media.py`, `mixer.py`, `config.py`.
+- `modules.txt` pins the upstream commits; `fetch-modules.sh` downloads them for both `setup.sh` and the `Dockerfile`.
+- The Docker image bundles the translator CLI into one file (`VIDEOSUB_TRANSLATOR`) and writes all data to `VIDEOSUB_DATA=/data`. `.github/workflows/docker.yml` tests it and pushes amd64 + arm64 to GHCR.
+- Without `VIDEOSUB_PASSWORD` only a localhost `Host` is accepted. With it, any host is, behind HTTP Basic.
 - `static/`: plain HTML/JS, no build step. `names.js` holds the shared helpers and the name manager; `app.js` holds the rest.
 - Long work returns `{"job": id}` and the UI polls `/api/jobs/{id}`. Raise `UserError` for messages meant for the user.
 - Media, tracks and file tokens live in memory only; subtitles are kept by the browser (localStorage).
 - `timeline.plan` is pure and works in samples. `write_track` must produce exactly `total` samples.
 - `README.md` has the user guide first, then the original spec.
 
-`subtitle-translator/` and `VieNeu-TTS/` are independent upstream git clones, ignored by this repo and possibly absent: `setup.sh` fetches them at pinned commits. Changes inside them are not versioned here, so keep integration code in the root project and call into them.
+`subtitle-translator/` and `VieNeu-TTS/` are independent upstream git clones, ignored by this repo and possibly absent: `setup.sh` fetches them at the commits in `modules.txt`. Changes inside them are not versioned here, so keep integration code in the root project and call into them.
 
 ## What is being built
 

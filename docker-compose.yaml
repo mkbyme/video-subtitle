@@ -1,0 +1,20 @@
+# docker compose up -d          rồi mở http://127.0.0.1:11080
+# Cho điện thoại trong cùng mạng: BIND=0.0.0.0 VIDEOSUB_PASSWORD=mat-khau docker compose up -d
+services:
+  video-subtitle:
+    image: ghcr.io/mkbyme/video-subtitle:latest
+    build: .   # chỉ dùng khi chạy: docker compose up --build
+    init: true
+    restart: unless-stopped
+    ports:
+      - "${BIND:-127.0.0.1}:${PORT:-11080}:11080"
+    environment:
+      VIDEOSUB_PASSWORD: ${VIDEOSUB_PASSWORD:-}
+      VIDEOSUB_API_KEY: ${VIDEOSUB_API_KEY:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # để gọi Ollama/vLLM chạy trên máy chủ
+    volumes:
+      - data:/data
+      - ${VIDEO_DIR:-./videos}:/videos:ro     # video lớn: nhập đường dẫn /videos/ten-phim.mp4
+volumes:
+  data:

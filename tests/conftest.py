@@ -15,6 +15,7 @@ def sandbox(tmp_path, monkeypatch):
     for name, sub in {"NAME_DIR": "name", "CACHE_DIR": "cache", "WORK_DIR": "cache/work", "TTS_CACHE_DIR": "cache/tts",
                       "PREVIEW_DIR": "preview", "OUTPUT_DIR": "output"}.items():
         monkeypatch.setattr(config, name, tmp_path / sub)
+    monkeypatch.setattr(config, "DATA", config.ROOT)
     monkeypatch.setattr(config, "CONFIG_FILE", tmp_path / "config.local.json")
     for k in config.ENV_KEYS:
         monkeypatch.delenv(k, raising=False)

@@ -1,0 +1,9 @@
+*
+!modules.txt
+!fetch-modules.sh
+!requirements.txt
+!app.py
+!videosub
+!static
+!name
+**/__pycache__

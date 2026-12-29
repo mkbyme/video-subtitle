@@ -77,11 +77,23 @@ def test_endpoint(url, want):
 
 def test_api_only_accepts_localhost():
     from videosub.api import app
-    c = TestClient(app, base_url="http://127.0.0.1:7870")
+    c = TestClient(app, base_url="http://127.0.0.1:11080")
     assert c.get("/api/settings").status_code == 200
     assert c.get("/api/settings", headers={"host": "evil.com"}).status_code == 403
     assert c.post("/api/llm/test", headers={"origin": "http://evil.com"}).status_code == 403
     assert c.get("/api/file/..%2f..%2fetc%2fpasswd").status_code == 404
+
+
+def test_password_opens_lan_access(monkeypatch):
+    from videosub import api
+    monkeypatch.setattr(api, "PASSWORD", "mật khẩu")
+    c = TestClient(api.app, base_url="http://192.168.1.5:11080")
+    assert c.get("/").status_code == 401
+    assert c.get("/api/settings", auth=("x", "sai")).status_code == 401
+    assert c.get("/api/settings", headers={"authorization": "Basic !"}).status_code == 401
+    ok = ("x", "mật khẩu".encode())
+    assert c.get("/api/settings", auth=ok).status_code == 200
+    assert c.get("/api/settings", auth=ok, headers={"origin": "http://evil.com"}).status_code == 403
 
 
 # ── Timeline ──

@@ -1,0 +1,86 @@
+name: Docker image
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build amd64 để kiểm thử
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: video-subtitle:test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Kiểm thử image
+        run: |
+          docker run --rm -v "$PWD/tests:/app/tests:ro" -v "$PWD/pytest.ini:/app/pytest.ini:ro" \
+            video-subtitle:test python -m pytest -q -p no:cacheprovider
+          docker run -d --name app -p 127.0.0.1:11080:11080 video-subtitle:test
+          curl -sf --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:11080/api/state
+
+      - name: Build arm64 để kiểm thử
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/arm64
+          load: true
+          tags: video-subtitle:arm64
+          cache-from: type=gha
+
+      - name: Thư viện chạy được trên arm64
+        run: |
+          docker run --rm --platform linux/arm64 video-subtitle:arm64 sh -c \
+            'python -c "import vieneu, onnxruntime, videosub.api, vieneu_utils.phonemize_text" && ffmpeg -v error -version | head -1 && node -v'
+
+      - name: Đăng nhập GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=sha
+
+      - name: Build amd64 + arm64 và đẩy lên GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

@@ -32,7 +32,7 @@ def find_node() -> str | None:
 def problem() -> str:
     if not find_node():
         return "Thiếu Node.js >= 24. Chạy: bash setup.sh"
-    if not (config.TRANSLATOR_DIR / "node_modules/.bin/tsx").exists():
+    if not config.TRANSLATOR_BUNDLE and not (config.TRANSLATOR_DIR / "node_modules/.bin/tsx").exists():
         return "subtitle-translator chưa cài dependencies. Chạy: bash setup.sh"
     return ""
 
@@ -68,8 +68,9 @@ def translate(job: Job, cues: list[srt.Cue], cfg: dict, key: str, terms: list[tu
         # Đánh số lại 1..n cho CLI; index gốc được gắn lại từ `todo` ở dưới.
         Path(tmp, "in.srt").write_text(
             srt.dump([srt.Cue(i, c.start, c.end, c.text) for i, c in enumerate(todo, 1)]), encoding="utf-8")
-        cmd = [find_node() or "node", str(config.TRANSLATOR_DIR / "node_modules/tsx/dist/cli.mjs"), "scripts/cli.ts",
-               "-i", f"{tmp}/in.srt", "-m", "llm", "-f", cfg["source_lang"], "-t", lang, "-o", f"{tmp}/out",
+        cli = [config.TRANSLATOR_BUNDLE] if config.TRANSLATOR_BUNDLE else [
+            str(config.TRANSLATOR_DIR / "node_modules/tsx/dist/cli.mjs"), "scripts/cli.ts"]
+        cmd = [find_node() or "node", *cli, "-i", f"{tmp}/in.srt", "-m", "llm", "-f", cfg["source_lang"], "-t", lang, "-o", f"{tmp}/out",
                "-s", str(settings)]
         cmd += ["--cache-file", str(config.CACHE_DIR / "translate-cache.json")] if use_cache else ["--no-cache"]
         notes: list[str] = []
@@ -83,8 +84,8 @@ def translate(job: Job, cues: list[srt.Cue], cfg: dict, key: str, terms: list[tu
             elif line.startswith("rate-limited"):
                 job.update(message="Bị giới hạn lượt gọi, đang chờ…")
 
-        env = {k: v for k, v in os.environ.items() if k not in config.ENV_KEYS}
-        code, tail = run_process(cmd, job=job, on_output=on_output, cwd=str(config.TRANSLATOR_DIR), env=env)
+        env = {k: v for k, v in os.environ.items() if k not in (*config.ENV_KEYS, "VIDEOSUB_PASSWORD")}
+        code, tail = run_process(cmd, job=job, on_output=on_output, cwd=tmp if config.TRANSLATOR_BUNDLE else str(config.TRANSLATOR_DIR), env=env)
         out = Path(tmp, "out", f"in.{lang}.srt")
         if code not in (0, 1) or not out.exists():
             detail = "\n".join(notes) or config.redact(tail[-500:], key)

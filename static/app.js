@@ -226,7 +226,11 @@ function drawOverlay(force) {
   $("#overlay").textContent = i >= 0 && $("#show-sub").checked ? S.cues[i].text.replace(/<[^>]+>|\{\\[^}]*\}/g, "") : "";
 }
 $("#show-sub").onchange = () => drawOverlay(true);
-$("#fullscreen").onclick = () => (document.fullscreenElement ? document.exitFullscreen() : $("#stage").requestFullscreen());
+$("#fullscreen").onclick = () => {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else if ($("#stage").requestFullscreen) $("#stage").requestFullscreen();
+  else video.webkitEnterFullscreen?.(); // iPhone chỉ phóng to được video, không kèm phụ đề vẽ chồng
+};
 function seek(s) { if (S.media) video.currentTime = s; else if (S.track) alt.currentTime = s; }
 
 const trackName = () => $("[name=track]:checked").value;

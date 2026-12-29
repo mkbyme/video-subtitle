@@ -4,16 +4,78 @@ Web app chạy trên máy bạn, gồm 3 tab nối tiếp nhau: **Dịch → TTS
 
 ## Cài đặt và chạy
 
-Cần sẵn: Python >= 3.10 (có `venv`), `ffmpeg`, `git`, `curl`.
+Cần sẵn: Python >= 3.10 (có `venv`), `ffmpeg`, `git`, `curl`. Trên Ubuntu/Debian:
 
 ```bash
-bash setup.sh    # một lần: tải 2 module nguồn mở, tạo .venv, tải Node 24 vào .tools/ nếu máy chưa có, cài thư viện, tải model TTS
-bash run.sh      # mở http://127.0.0.1:7870
+sudo apt install python3-venv ffmpeg git curl
 ```
 
-- `bash run.sh --port 8000`: đổi cổng.
+Cài và chạy bằng một lệnh:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/mkbyme/video-subtitle/main/install.sh | bash
+```
+
+Rồi mở http://127.0.0.1:11080. Lần đầu sẽ lâu vì phải tải thư viện và model TTS. Những lần sau, chạy lại đúng lệnh này để cập nhật bản mới và mở app.
+
+Đổi cổng hoặc thư mục cài (mặc định `~/video-subtitle`), đặt biến ngay trước `bash`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/mkbyme/video-subtitle/main/install.sh | PORT=8080 VIDEOSUB_DIR=~/apps/video-subtitle bash
+```
+
+Hoặc làm từng bước trong thư mục đã clone:
+
+```bash
+bash setup.sh              # một lần: tải 2 module nguồn mở, tạo .venv, tải Node 24 vào .tools/ nếu máy chưa có, cài thư viện, tải model TTS
+bash run.sh                # mở http://127.0.0.1:11080
+PORT=8080 bash run.sh      # đổi cổng
+```
+
 - `bash run.sh --skip-model`: chạy khi chưa tải model TTS.
 - `bash setup.sh --no-model`: cài đặt nhưng chưa tải model.
+
+## Chạy bằng Docker
+
+Chỉ cần Docker, không phải cài Python, Node hay ffmpeg. Image có sẵn cho máy Intel/AMD và ARM (Mac M1 trở lên, Raspberry Pi 64-bit).
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/mkbyme/video-subtitle/main/docker-compose.yaml
+docker compose up -d
+```
+
+Rồi mở http://127.0.0.1:11080. Model TTS được tải khi mở tab TTS lần đầu.
+
+| Việc | Lệnh |
+| --- | --- |
+| Đổi cổng | `PORT=8080 docker compose up -d` |
+| Mở được từ điện thoại cùng mạng | `BIND=0.0.0.0 VIDEOSUB_PASSWORD=mat-khau docker compose up -d` |
+| Dùng thư mục video có sẵn | `VIDEO_DIR=~/Videos docker compose up -d`, rồi nhập `/videos/ten-phim.mp4` trong app |
+| Cập nhật | `docker compose pull && docker compose up -d` |
+| Tự build từ mã nguồn | `docker compose up -d --build` |
+
+Có thể ghi các biến này vào file `.env` cạnh `docker-compose.yaml` để khỏi gõ lại. Cấu hình, bộ name, model và file xuất nằm trong volume `data`, không mất khi cập nhật.
+
+Ollama hoặc vLLM chạy ngoài container: dùng base URL `http://host.docker.internal:11434/v1` thay cho `localhost`. Trên Linux, Ollama cần được mở bằng `OLLAMA_HOST=0.0.0.0`.
+
+## Dùng trên điện thoại
+
+**Android, chạy ngay trên máy (Termux):** cài [Termux từ F-Droid](https://f-droid.org/packages/com.termux/), mở lên và chạy:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/mkbyme/video-subtitle/main/install.sh | bash
+```
+
+Script tự cài Ubuntu bên trong Termux (không cần root) rồi cài app. Sau đó mở http://127.0.0.1:11080 bằng trình duyệt trên máy. Cần Android 64-bit, khoảng 5 GB trống và nên có từ 6 GB RAM. Trên điện thoại hãy chọn model **v3 Nano**, vì v3 Turbo rất chậm và tốn RAM. Docker không chạy được trong Termux thông thường.
+
+**iPhone, iPad, hoặc Android yếu:** iOS không chạy được app này hay Docker. Hãy chạy app trên máy tính hoặc server rồi mở bằng trình duyệt điện thoại:
+
+```bash
+BIND=0.0.0.0 VIDEOSUB_PASSWORD=mat-khau docker compose up -d      # bằng Docker
+HOST=0.0.0.0 VIDEOSUB_PASSWORD=mat-khau bash run.sh               # không dùng Docker
+```
+
+Trên điện thoại cùng Wi-Fi, mở `http://<IP máy tính>:11080`; tên đăng nhập nhập gì cũng được, mật khẩu như đã đặt. Kết nối này không mã hóa, nên chỉ dùng trong mạng nhà. Muốn truy cập qua Internet, hãy dùng VPN như Tailscale hoặc đặt sau proxy HTTPS.
 
 ## Nguồn mở sử dụng
 
@@ -24,7 +86,7 @@ App dựa trên hai dự án dưới đây. Mã nguồn của chúng không nằ
 | [rockbenben/subtitle-translator](https://github.com/rockbenben/subtitle-translator) | Dịch phụ đề (gọi qua CLI) | MIT | [`3e9cc05`](https://github.com/rockbenben/subtitle-translator/commit/3e9cc059b7ffc720c6706e62968abba957542afe) |
 | [pnnbao97/VieNeu-TTS](https://github.com/pnnbao97/VieNeu-TTS) | Đọc tiếng Việt (thư viện Python) | Apache 2.0 | [`63aead5`](https://github.com/pnnbao97/VieNeu-TTS/commit/63aead5deb7b21c1301c6e4dcd6be1edf19a1bbb) |
 
-Muốn dùng phiên bản khác: đổi mã commit trong `setup.sh`, xóa thư mục module rồi chạy lại `bash setup.sh`.
+Muốn dùng phiên bản khác: đổi mã commit trong `modules.txt`, xóa thư mục module rồi chạy lại `bash setup.sh`.
 
 ## Cấu hình AI dịch
 
@@ -75,7 +137,7 @@ File xuất ra nằm trong `output/`, không ghi đè file cũ.
 - Mixer giảm noise và hạ âm nền, không tách lời thoại khỏi nhạc. Giọng gốc vẫn nghe nhỏ phía sau.
 - Video định dạng trình duyệt không phát được (HEVC, MKV, AVI…) sẽ được tạo bản xem trước. File xuất vẫn dùng hình gốc, không nén lại.
 - Video lớn: dán đường dẫn file thay vì upload để khỏi tốn thêm dung lượng.
-- App chỉ nhận truy cập từ chính máy này và dành cho một người dùng.
+- App dành cho một người dùng. Mặc định chỉ nhận truy cập từ chính máy này; muốn mở từ máy khác phải đặt `VIDEOSUB_PASSWORD`.
 - Danh sách video và track mất khi tắt app; phụ đề được trình duyệt nhớ lại. File tạm trong `.cache/work` tự xóa sau 24 giờ, tính từ lần mở app kế tiếp.
 
 ## Phát triển

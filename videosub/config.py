@@ -3,21 +3,23 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import tempfile
 import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+DATA = Path(os.environ.get("VIDEOSUB_DATA") or ROOT)  # nơi ghi dữ liệu; Docker đặt thành /data
 TRANSLATOR_DIR = ROOT / "subtitle-translator"
-VIENEU_DIR = ROOT / "VieNeu-TTS"
-NAME_DIR = ROOT / "name"
+TRANSLATOR_BUNDLE = os.environ.get("VIDEOSUB_TRANSLATOR", "")  # CLI đã gói thành một file (Docker)
+NAME_DIR = DATA / "name"
 STATIC_DIR = ROOT / "static"
-CACHE_DIR = ROOT / ".cache"
+CACHE_DIR = DATA / ".cache"
 WORK_DIR = CACHE_DIR / "work"          # upload, proxy, track tạm
 TTS_CACHE_DIR = CACHE_DIR / "tts"      # clip của lần render đầy đủ
-PREVIEW_DIR = ROOT / "preview_cache"   # clip nghe thử
-OUTPUT_DIR = ROOT / "output"
-CONFIG_FILE = ROOT / "config.local.json"
+PREVIEW_DIR = DATA / "preview_cache"   # clip nghe thử
+OUTPUT_DIR = DATA / "output"
+CONFIG_FILE = DATA / "config.local.json"
 ENV_KEYS = ("VIDEOSUB_API_KEY", "OPENAI_API_KEY")
 
 DEFAULT_PROMPT = """Bạn là dịch giả phụ đề phim chuyên nghiệp, dịch sang tiếng Việt tự nhiên như lời thoại thật.
@@ -44,6 +46,8 @@ _lock = threading.Lock()
 
 
 def ensure_dirs() -> None:
+    if not NAME_DIR.exists() and DATA != ROOT and (ROOT / "name").is_dir():
+        shutil.copytree(ROOT / "name", NAME_DIR)  # bộ name mẫu cho lần chạy đầu
     for d in (WORK_DIR, TTS_CACHE_DIR, PREVIEW_DIR, OUTPUT_DIR, NAME_DIR):
         d.mkdir(parents=True, exist_ok=True)
 

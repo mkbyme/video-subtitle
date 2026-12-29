@@ -19,6 +19,8 @@ preview_cache/
 # Local tools, config, results
 .tools/
 output/
+videos/
+.fetch-*/
 config.local.json
 .env
 .pytest_cache/

@@ -1,7 +1,6 @@
 """Chạy CLI subtitle-translator thật với một endpoint OpenAI-compatible giả."""
 import json
 import re
-import subprocess
 import tempfile
 import threading
 import time
@@ -51,6 +50,18 @@ def server():
     srv.shutdown()
 
 
+def processes(env=False):
+    """Dòng lệnh (và env) của mọi tiến trình đọc được."""
+    out = b""
+    for p in Path("/proc").glob("[0-9]*"):
+        for f in ("cmdline", "environ")[:1 + env]:
+            try:
+                out += (p / f).read_bytes().replace(b"\0", b" ") + b"\n"
+            except OSError:
+                pass
+    return out.decode("utf-8", "replace")
+
+
 def leftovers():
     return list(Path(tempfile.gettempdir()).glob("videosub-*"))
 
@@ -93,14 +104,15 @@ def test_cancel_stops_cli_and_key_not_in_process_list(server):
     deadline = time.time() + 30
     while not server.requests and time.time() < deadline:
         time.sleep(0.1)
-    assert KEY not in subprocess.run(["ps", "axeww"], capture_output=True, text=True).stdout
+    assert f"-i {tempfile.gettempdir()}/videosub-" in processes()
+    assert KEY not in processes(env=True)
     job.cancel()
     deadline = time.time() + 10
     while job.status == "running" and time.time() < deadline:
         time.sleep(0.1)
     assert job.status == "cancelled"
     assert not leftovers()
-    assert f"scripts/cli.ts -i {tempfile.gettempdir()}/videosub-" not in subprocess.run(["ps", "axww"], capture_output=True, text=True).stdout
+    assert f"-i {tempfile.gettempdir()}/videosub-" not in processes()
 
 
 def test_suggest_only_returns_names_seen_in_text(server):
