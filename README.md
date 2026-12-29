@@ -117,7 +117,7 @@ Jin=Lý
 Tang=Đường
 ```
 
-Bấm **Quản lý name** để tạo và sửa (dạng bảng hoặc text), nhập từ file. Sau khi dịch, **Gợi ý tên từ bản dịch** nhờ AI rút ra các tên; bạn duyệt rồi mới lưu.
+Bấm **Quản lý name** để tạo và sửa (dạng bảng hoặc text), nhập từ file. Sau khi dịch, **AI gợi ý name từ bản dịch** nhờ AI rút ra các tên; bạn duyệt rồi mới lưu.
 
 ## Khớp giọng đọc với video
 
