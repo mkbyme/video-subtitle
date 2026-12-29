@@ -18,7 +18,7 @@ bash run.sh [--skip-model] [--port 7870]       # check environment, then python 
 - `timeline.plan` is pure and works in samples. `write_track` must produce exactly `total` samples.
 - `README.md` has the user guide first, then the original spec.
 
-`subtitle-translator/` and `VieNeu-TTS/` are independent upstream git clones, ignored by this repo. Changes inside them are not versioned here, so keep integration code in the root project and call into them.
+`subtitle-translator/` and `VieNeu-TTS/` are independent upstream git clones, ignored by this repo and possibly absent: `setup.sh` fetches them at pinned commits. Changes inside them are not versioned here, so keep integration code in the root project and call into them.
 
 ## What is being built
 

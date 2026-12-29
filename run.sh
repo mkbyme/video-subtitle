@@ -10,8 +10,8 @@ ERR=0
 err() { printf '\033[31m✖ %s\033[0m\n  → %s\n' "$1" "$2" >&2; ERR=1; }
 
 command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null || err "Thiếu ffmpeg/ffprobe" "sudo apt install ffmpeg"
-[ -d subtitle-translator ] || err "Thiếu thư mục subtitle-translator/" "đặt module vào đúng thư mục gốc"
-[ -d VieNeu-TTS ] || err "Thiếu thư mục VieNeu-TTS/" "đặt module vào đúng thư mục gốc"
+[ -d subtitle-translator ] || err "Thiếu thư mục subtitle-translator/" "bash setup.sh"
+[ -d VieNeu-TTS ] || err "Thiếu thư mục VieNeu-TTS/" "bash setup.sh"
 if ! .venv/bin/python -c 'import fastapi, uvicorn, httpx, vieneu, apps' 2>/dev/null; then
   err "Chưa có venv hoặc thiếu thư viện Python" "bash setup.sh"
 elif [ "$SKIP" = 0 ] && ! .venv/bin/python -m videosub.model_check v3turbo >/dev/null 2>&1; then

@@ -4,16 +4,27 @@ Web app chạy trên máy bạn, gồm 3 tab nối tiếp nhau: **Dịch → TTS
 
 ## Cài đặt và chạy
 
-Cần sẵn: Python >= 3.10 (có `venv`), `ffmpeg`, `curl`, và hai thư mục `subtitle-translator/`, `VieNeu-TTS/` nằm trong thư mục gốc.
+Cần sẵn: Python >= 3.10 (có `venv`), `ffmpeg`, `git`, `curl`.
 
 ```bash
-bash setup.sh    # một lần: tạo .venv, tải Node 24 vào .tools/ nếu máy chưa có, cài thư viện, tải model TTS
+bash setup.sh    # một lần: tải 2 module nguồn mở, tạo .venv, tải Node 24 vào .tools/ nếu máy chưa có, cài thư viện, tải model TTS
 bash run.sh      # mở http://127.0.0.1:7870
 ```
 
 - `bash run.sh --port 8000`: đổi cổng.
 - `bash run.sh --skip-model`: chạy khi chưa tải model TTS.
 - `bash setup.sh --no-model`: cài đặt nhưng chưa tải model.
+
+## Nguồn mở sử dụng
+
+App dựa trên hai dự án dưới đây. Mã nguồn của chúng không nằm trong repo này; `setup.sh` tải về thư mục gốc, đúng phiên bản đã kiểm thử.
+
+| Dự án | Dùng để | Giấy phép | Phiên bản |
+| --- | --- | --- | --- |
+| [rockbenben/subtitle-translator](https://github.com/rockbenben/subtitle-translator) | Dịch phụ đề (gọi qua CLI) | MIT | [`3e9cc05`](https://github.com/rockbenben/subtitle-translator/commit/3e9cc059b7ffc720c6706e62968abba957542afe) |
+| [pnnbao97/VieNeu-TTS](https://github.com/pnnbao97/VieNeu-TTS) | Đọc tiếng Việt (thư viện Python) | Apache 2.0 | [`63aead5`](https://github.com/pnnbao97/VieNeu-TTS/commit/63aead5deb7b21c1301c6e4dcd6be1edf19a1bbb) |
+
+Muốn dùng phiên bản khác: đổi mã commit trong `setup.sh`, xóa thư mục module rồi chạy lại `bash setup.sh`.
 
 ## Cấu hình AI dịch
 

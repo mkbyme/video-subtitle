@@ -14,8 +14,22 @@ die() { printf '\033[31mLỖI: %s\033[0m\n' "$*" >&2; exit 1; }
 command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null \
   || die "Thiếu ffmpeg. Cài bằng: sudo apt install ffmpeg"
 command -v curl >/dev/null || die "Thiếu curl. Cài bằng: sudo apt install curl"
-[ -f subtitle-translator/package.json ] || die "Thiếu thư mục subtitle-translator/"
-[ -f VieNeu-TTS/pyproject.toml ] || die "Thiếu thư mục VieNeu-TTS/"
+command -v git >/dev/null || die "Thiếu git. Cài bằng: sudo apt install git"
+
+# Hai module nguồn mở, ghim ở phiên bản đã kiểm thử với app. Thư mục đã có thì giữ nguyên.
+fetch_module() { # <thư mục> <url> <commit>
+  if [ -e "$1" ]; then echo "Đã có: $1"; return; fi
+  echo "Tải $1 từ $2"
+  local tmp="$ROOT/.tools/fetch-$1"
+  rm -rf "$tmp" && mkdir -p "$tmp"
+  git -C "$tmp" init -q && git -C "$tmp" remote add origin "$2"
+  git -C "$tmp" fetch -q --depth 1 origin "$3" || die "Không tải được $2"
+  git -C "$tmp" -c advice.detachedHead=false checkout -q FETCH_HEAD
+  mv "$tmp" "$ROOT/$1"
+}
+say "Module nguồn mở"
+fetch_module subtitle-translator https://github.com/rockbenben/subtitle-translator.git 3e9cc059b7ffc720c6706e62968abba957542afe
+fetch_module VieNeu-TTS https://github.com/pnnbao97/VieNeu-TTS.git 63aead5deb7b21c1301c6e4dcd6be1edf19a1bbb
 
 say "Python venv"
 PY="${PYTHON:-python3}"
