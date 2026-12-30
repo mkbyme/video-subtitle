@@ -21,10 +21,22 @@ from .llm import ApiError
 GOOGLE_URL = "https://translate-pa.googleapis.com/v1/translateHtml"
 # Key công khai nằm trong widget dịch trang web của Google, không phải key của ai.
 GOOGLE_KEY = "AIzaSyATBXajvzQLTDHEQbcpq0Ihe0vWDHmO520"
-GOOGLE_LANG = {"zh": "zh-CN", "zh-hant": "zh-TW"}
+GOOGLE_LANG = {"zh": "zh-CN", "zh-hant": "zh-TW", "nn": "no"}
 GOOGLE_TIMEOUT = 30
 LANG_NAMES = {"zh": "Simplified Chinese", "zh-hant": "Traditional Chinese", "en": "English", "ja": "Japanese", "ko": "Korean",
-              "th": "Thai", "fr": "French", "de": "German", "es": "Spanish", "ru": "Russian", "vi": "Vietnamese"}
+              "th": "Thai", "fr": "French", "de": "German", "es": "Spanish", "ru": "Russian", "vi": "Vietnamese",
+              # Các ngôn ngữ nguồn của tab Nhận dạng
+              "yue": "Cantonese", "uk": "Ukrainian", "it": "Italian", "pt": "Portuguese", "uz": "Uzbek", "fa": "Persian",
+              "km": "Khmer", "ar": "Arabic", "id": "Indonesian", "ms": "Malay", "tr": "Turkish", "az": "Azerbaijani",
+              "hi": "Hindi", "mr": "Marathi", "ur": "Urdu", "pl": "Polish", "cs": "Czech", "sk": "Slovak", "bg": "Bulgarian",
+              "sr": "Serbian", "hr": "Croatian", "bs": "Bosnian", "sl": "Slovenian", "mk": "Macedonian", "nl": "Dutch",
+              "sv": "Swedish", "no": "Norwegian", "nn": "Norwegian Nynorsk", "da": "Danish", "is": "Icelandic", "af": "Afrikaans",
+              "he": "Hebrew", "kk": "Kazakh", "ky": "Kyrgyz", "lo": "Lao", "my": "Burmese", "gu": "Gujarati", "bn": "Bengali",
+              "pa": "Punjabi", "si": "Sinhala", "or": "Odia", "as": "Assamese", "ta": "Tamil", "te": "Telugu", "kn": "Kannada",
+              "ml": "Malayalam", "hu": "Hungarian", "fi": "Finnish", "et": "Estonian", "ro": "Romanian", "sq": "Albanian",
+              "el": "Greek", "ka": "Georgian", "hy": "Armenian", "lt": "Lithuanian", "lv": "Latvian", "ku": "Kurdish (Kurmanji)",
+              "ckb": "Kurdish (Sorani)", "tt": "Tatar", "ba": "Bashkir", "mn": "Mongolian", "tg": "Tajik", "tk": "Turkmen",
+              "am": "Amharic", "be": "Belarusian"}
 
 RETRIES = 4            # số lần gọi lại khi gặp 429 hoặc 5xx
 BACKOFF = 2.0          # giây; gấp đôi sau mỗi lần

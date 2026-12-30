@@ -43,7 +43,7 @@ select { max-width: 260px; } input[type=range] { padding: 0; accent-color: var(-
 #overlay { position: absolute; left: 4%; right: 4%; bottom: 62px; text-align: center; pointer-events: none; white-space: pre-line;
   color: #fff; font-size: clamp(15px, 3.4cqw, 44px); font-weight: 600; line-height: 1.3; text-shadow: 0 0 4px #000, 0 0 4px #000, 1px 1px 2px #000; }
 #cues { max-height: 46vh; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
-#cues:empty::before { content: "Chưa có phụ đề. Dịch ở tab 1 hoặc mở file .srt đã dịch."; display: block; padding: 14px; color: var(--muted); }
+#cues:empty::before { content: "Chưa có phụ đề. Dịch ở tab 2 hoặc mở file .srt đã dịch."; display: block; padding: 14px; color: var(--muted); }
 .cue { display: grid; grid-template-columns: auto 74px minmax(0, 1fr) auto; gap: 8px; align-items: start; padding: 6px 8px; border-bottom: 1px solid var(--line); content-visibility: auto; contain-intrinsic-size: auto 60px; }
 .cue.now { background: var(--sel); } .cue textarea { padding: 3px 6px; resize: none; field-sizing: content; min-height: 30px; }
 .cue .time { border: 0; background: none; color: var(--accent); padding: 4px 0; font-variant-numeric: tabular-nums; text-align: left; }

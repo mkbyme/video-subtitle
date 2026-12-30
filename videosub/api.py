@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import config, jobs, llm, media, mixer, model_check, names, srt, timeline, translator, tts
+from . import config, jobs, llm, media, mixer, model_check, names, srt, stt, timeline, translator, tts
 from .jobs import Job, UserError
 
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
@@ -58,7 +58,7 @@ async def local_only(request: Request, call_next):
     if PASSWORD and not _authorized(request.headers.get("authorization", "")):
         return JSONResponse({"detail": "Cần đăng nhập."}, 401, {"WWW-Authenticate": 'Basic realm="video-subtitle", charset="UTF-8"'})
     response = await call_next(request)
-    response.headers["Cache-Control"] = "no-cache"
+    response.headers.setdefault("Cache-Control", "no-cache")
     return response
 
 
@@ -275,19 +275,28 @@ def names_suggest(body: SuggestIn) -> dict:
 
 # ── Video ────────────────────────────────────────────────────────────────────
 
-def _register(job: Job, path: Path, name: str) -> dict:
-    info = media.probe(path)
-    view = path
-    if not media.playable(info):
-        view = config.WORK_DIR / f"{uuid.uuid4().hex}.proxy.mp4"
-        media.make_proxy(job, path, info, view)
+def _view(job: Job, media_id: str) -> dict:
+    """Thông tin video cho trình phát; tạo bản xem trước nếu trình duyệt không phát được bản gốc."""
+    m = _media[media_id]
+    if "view" not in m:
+        view = m["path"]
+        if not media.playable(m["info"]):
+            view = config.WORK_DIR / f"{uuid.uuid4().hex}.proxy.mp4"
+            media.make_proxy(job, m["path"], m["info"], view)
+        m["view"] = view
+    return {"id": media_id, "name": m["file"], "info": m["info"], "url": f"/api/file/{_token(m['view'])}", "proxy": m["view"] != m["path"]}
+
+
+def _register(job: Job, path: Path, name: str, for_stt: bool) -> dict:
+    """for_stt: nhận cả file chỉ có tiếng, và chưa tạo bản xem trước để khỏi phải chờ trước khi nhận dạng."""
+    info = media.probe(path, audio_only=for_stt)
     media_id = uuid.uuid4().hex
-    _media[media_id] = {"path": path, "name": Path(name).stem, "info": info}
-    return {"id": media_id, "name": name, "info": info, "url": f"/api/file/{_token(view)}", "proxy": view != path}
+    _media[media_id] = {"path": path, "name": Path(name).stem, "file": name, "info": info}
+    return {"id": media_id, "name": name, "info": info} if for_stt else _view(job, media_id)
 
 
 @app.post("/api/media/upload")
-async def media_upload(request: Request, name: str) -> dict:
+async def media_upload(request: Request, name: str, stt: bool = False) -> dict:
     ext = Path(name).suffix.lower()
     if not re.fullmatch(r"\.[a-z0-9]{1,5}", ext):
         ext = ".bin"
@@ -302,11 +311,12 @@ async def media_upload(request: Request, name: str) -> dict:
     except BaseException:
         path.unlink(missing_ok=True)
         raise
-    return _started("media", lambda job: _register(job, path, Path(name).name))
+    return _started("media", lambda job: _register(job, path, Path(name).name, stt))
 
 
 class PathIn(BaseModel):
     path: str
+    stt: bool = False
 
 
 @app.post("/api/media/open")
@@ -314,7 +324,87 @@ def media_open(body: PathIn) -> dict:
     path = Path(body.path.strip().strip("'\"").removeprefix("file://")).expanduser()
     if not path.is_absolute() or not path.is_file():
         raise UserError("Không thấy file. Hãy nhập đường dẫn đầy đủ, ví dụ /home/ten/phim.mp4")
-    return _started("media", lambda job: _register(job, path, path.name))
+    return _started("media", lambda job: _register(job, path, path.name, body.stt))
+
+
+@app.post("/api/media/{media_id}/view")
+def media_view(media_id: str) -> dict:
+    if not _get(_media, media_id, "Video")["info"]["vcodec"]:
+        raise UserError("File này chỉ có tiếng, không có hình.")
+    return _started("media", lambda job: _view(job, media_id))
+
+
+# ── Nhận dạng (STT) ──────────────────────────────────────────────────────────
+
+class SttIn(BaseModel):
+    lang: str
+    media: str = ""
+
+
+def _speech(job: Job, media_id: str) -> Path:
+    m = _get(_media, media_id, "File")
+    if "speech" not in m:
+        out = config.WORK_DIR / f"{uuid.uuid4().hex}.16k.wav"
+        stt.extract(job, m["path"], m["info"], out)
+        m["speech"] = out
+    return m["speech"]
+
+
+def _asset_url(name: str) -> str:
+    return f"/api/stt/asset/{name}?v={stt.FILES[name]['sha256'][:12]}"
+
+
+@app.get("/api/stt/models")
+def stt_models() -> dict:
+    return {"langs": [{**x, "size": stt.FILES[x["model"]]["size"], "ready": stt.ready(x["model"])} for x in stt.LANGS.values()]}
+
+
+@app.get("/api/stt/asset/{name}")
+def stt_asset(name: str):
+    if name not in stt.FILES or not (path := stt.cached(name)):
+        raise HTTPException(404, "Chưa có file này trên server.")
+    return FileResponse(path, media_type="application/wasm" if name.endswith(".wasm") else "application/octet-stream",
+                        headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+
+@app.post("/api/stt/download")
+def stt_download(body: SttIn) -> dict:
+    stt.language(body.lang)
+    return _started("stt", lambda job: stt.prepare(job, body.lang))
+
+
+@app.post("/api/stt/prepare")
+def stt_prepare(body: SttIn) -> dict:
+    """Chuẩn bị cho trình duyệt tự nhận dạng: audio 16 kHz và địa chỉ các file model trên chính app này."""
+    stt.language(body.lang)
+    _get(_media, body.media, "File")
+
+    def run(job: Job) -> dict:
+        audio = _speech(job, body.media)
+        stt.prepare(job, body.lang)
+        return {"audio": f"/api/file/{_token(audio)}", "model": _asset_url(stt.LANGS[body.lang]["model"]), "vad": _asset_url(stt.VAD),
+                "wasm": [_asset_url(stt.WASM_RELAXED), _asset_url(stt.WASM)]}
+
+    return _started("stt", run)
+
+
+@app.post("/api/stt/transcribe")
+def stt_transcribe(body: SttIn) -> dict:
+    stt.language(body.lang)
+    _get(_media, body.media, "File")
+    return _started("stt", lambda job: {"cues": [c.dict() for c in stt.to_cues(stt.transcribe(job, _speech(job, body.media), body.lang))]})
+
+
+class WordIn(BaseModel):
+    text: str = Field(max_length=1000)
+    start: float = Field(ge=0)
+    end: float = Field(ge=0)
+    join: bool = False
+
+
+@app.post("/api/stt/cues")
+def stt_cues(words: list[WordIn]) -> dict:
+    return {"cues": [c.dict() for c in stt.to_cues([w.model_dump() for w in words])]}
 
 
 # ── TTS ──────────────────────────────────────────────────────────────────────

@@ -41,12 +41,13 @@ const post = (url, body) => () => api("POST", url, body);
 // ── Tab ──
 function openTab(tab) {
   $$("nav button").forEach((b) => b.setAttribute("aria-selected", b.dataset.tab === tab));
-  $("#view-translate").hidden = tab !== "translate"; $("#view-settings").hidden = tab !== "settings"; $("#view-media").hidden = tab !== "tts" && tab !== "mixer";
+  $("#view-stt").hidden = tab !== "stt"; $("#view-translate").hidden = tab !== "translate"; $("#view-settings").hidden = tab !== "settings"; $("#view-media").hidden = tab !== "tts" && tab !== "mixer";
   $$(".tab-tts").forEach((x) => (x.hidden = tab !== "tts")); $$(".tab-mixer").forEach((x) => (x.hidden = tab !== "mixer"));
   if ($("#view-media").hidden) video.pause();
   // Rời tab Cài đặt là lưu, để tab khác luôn chạy với giá trị đang hiển thị.
   if (tab !== "settings" && settingsDirty) saveSettings().then(() => note("#banner", ""), (e) => note("#banner", `Chưa lưu được cài đặt. ${e.message}`, "error"));
   if (tab === "tts" && !S.voices) loadVoices();
+  if (tab === "tts" || tab === "mixer") showSttVideo();
 }
 $$("nav button").forEach((b) => (b.onclick = () => openTab(b.dataset.tab)));
 
@@ -136,7 +137,7 @@ action("#translate", "#translate-note", async () => {
 });
 let outEdited = false;
 $("#out-text").oninput = () => { outEdited = true; refresh(); };
-// Bản dịch sửa ở tab 1 phải được áp dụng trước khi dùng ở nơi khác.
+// Bản dịch sửa ở tab Dịch phải được áp dụng trước khi dùng ở nơi khác.
 async function applyOutput() {
   if (!outEdited || S.plain) return;
   const cues = await parseSrt($("#out-text").value);
@@ -298,22 +299,33 @@ function useMedia(m) {
   refresh();
 }
 const mediaError = (e) => { $("#video-info").textContent = ""; alert(e.message); };
+// Tải file lên, trả về job đăng ký file. query: tham số thêm cho API.
+const upload = (f, query = "") => (progress) => new Promise((resolve, reject) => {
+  const x = new XMLHttpRequest();
+  x.open("POST", `/api/media/upload?name=${encodeURIComponent(f.name)}${query}`);
+  x.upload.onprogress = (p) => progress(p.loaded / p.total);
+  x.onload = () => { try { const d = JSON.parse(x.responseText); x.status === 200 ? resolve(d) : reject(new Error(d.detail)); } catch { reject(new Error(`Lỗi HTTP ${x.status}`)); } };
+  x.onerror = () => reject(new Error("Tải file lên thất bại."));
+  x.send(f);
+});
 $("#video-file").onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = ""; if (!f) return;
-  try {
-    useMedia(await runJob("#job-media", (progress) => new Promise((resolve, reject) => {
-      const x = new XMLHttpRequest();
-      x.open("POST", `/api/media/upload?name=${encodeURIComponent(f.name)}`);
-      x.upload.onprogress = (p) => progress(p.loaded / p.total);
-      x.onload = () => { try { const d = JSON.parse(x.responseText); x.status === 200 ? resolve(d) : reject(new Error(d.detail)); } catch { reject(new Error(`Lỗi HTTP ${x.status}`)); } };
-      x.onerror = () => reject(new Error("Tải video lên thất bại."));
-      x.send(f);
-    })));
-  } catch (err) { mediaError(err); }
+  S.sttVideo = null;
+  try { useMedia(await runJob("#job-media", upload(f))); } catch (err) { mediaError(err); }
 };
 async function openPath() {
   const path = $("#video-path").value; if (!path.trim()) return;
+  S.sttVideo = null;
   try { useMedia(await runJob("#job-media", post("/api/media/open", { path }))); } catch (err) { mediaError(err); }
+}
+// Video đã chọn ở tab Nhận dạng: chỉ tạo bản xem trước khi thật sự mở tab cần đến nó.
+async function showSttVideo() {
+  const m = S.sttVideo; if (!m) return;
+  S.sttVideo = null;
+  try {
+    const r = await runJob("#job-media", post(`/api/media/${m.id}/view`));
+    if (r) useMedia(r); else S.sttVideo = m; // hủy: lần mở tab sau làm lại
+  } catch (err) { mediaError(err); }
 }
 $("#video-open").onclick = openPath;
 $("#video-path").onkeydown = (e) => { if (e.key === "Enter") openPath(); };
@@ -414,18 +426,20 @@ function refresh() {
   const ready = S.media && S.track;
   for (const id of ["mix-preview", "mix-audio", "mix-video"]) $("#" + id).disabled = !ready || S.job["job-mix"];
   const stale = S.track && S.renderedRev !== S.rev;
-  note("#mix-need", !S.media ? "Hãy chọn video." : !S.track ? "Hãy tạo track TTS ở tab 2 trước." : stale ? "Phụ đề hoặc giọng đọc đã đổi sau khi tạo track. Tạo lại track ở tab 2 để cập nhật." : S.media.info.acodec ? "" : "Video không có tiếng, bản mix chỉ gồm giọng TTS.", stale ? "warn" : "");
+  note("#mix-need", !S.media ? "Hãy chọn video." : !S.track ? "Hãy tạo track TTS ở tab 3 trước." : stale ? "Phụ đề hoặc giọng đọc đã đổi sau khi tạo track. Tạo lại track ở tab 3 để cập nhật." : S.media.info.acodec ? "" : "Video không có tiếng, bản mix chỉ gồm giọng TTS.", stale ? "warn" : "");
   $("#render").textContent = stale ? "Tạo lại track TTS (phụ đề hoặc giọng đã đổi)" : "Tạo track TTS";
 }
 $$("input[type=range]").forEach((i) => { const show = () => (i.nextElementSibling.textContent = i.value); i.addEventListener("input", show); show(); });
 for (const id of ["#tts-temp", "#max-speed"]) $(id).addEventListener("change", () => { S.rev++; refresh(); });
 
-(async function init() {
+// stt.js nạp sau file này nên đợi mọi script chạy xong.
+addEventListener("DOMContentLoaded", async function init() {
   $("#set-source_lang").replaceChildren(...Object.entries(LANGS).map(([k, v]) => new Option(v, k)));
   $("#set-target_lang").replaceChildren(...Object.entries(LANGS).filter(([k]) => k !== "auto").map(([k, v]) => new Option(v, k)));
   $("#set-target_lang").onchange = fillMaps;
   $("#fit-mode").onchange();
   try {
+    await Stt.init().catch((e) => note("#stt-note", e.message, "error"));
     showSettings(await api("GET", "/api/settings"));
     await Names.reload();
     const s = await api("GET", "/api/state");
@@ -438,4 +452,4 @@ for (const id of ["#tts-temp", "#max-speed"]) $(id).addEventListener("change", (
     if (saved?.cues?.length) { S.source = saved.source; baseName = saved.baseName; S.plain = false; setCues(saved.cues); $("#out-text").value = await dumpSrt(saved.cues); if (S.source) $("#src-text").value = await dumpSrt(S.source); }
   } catch { /* bản lưu hỏng: bắt đầu trống */ }
   refresh();
-})();
+});

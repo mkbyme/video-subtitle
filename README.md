@@ -1,6 +1,6 @@
-# Video Subtitle: dịch SRT, đọc tiếng Việt, trộn âm thanh
+# Video Subtitle: nhận dạng lời nói, dịch SRT, đọc tiếng Việt, trộn âm thanh
 
-Web app chạy trên máy bạn, gồm 3 tab nối tiếp nhau: **Dịch → TTS & Video → Mixer**, và tab **Cài đặt**.
+Web app chạy trên máy bạn, gồm 4 tab nối tiếp nhau: **Nhận dạng → Dịch → TTS & Video → Mixer**, và tab **Cài đặt**.
 
 ## Cài đặt và chạy
 
@@ -103,10 +103,26 @@ Trên điện thoại cùng Wi-Fi, mở `http://<IP máy tính>:11080`; tên đ�
 | Dự án | Dùng để | Giấy phép | Phiên bản |
 | --- | --- | --- | --- |
 | [pnnbao97/VieNeu-TTS](https://github.com/pnnbao97/VieNeu-TTS) | Đọc tiếng Việt (thư viện Python) | Apache 2.0 | [`63aead5`](https://github.com/pnnbao97/VieNeu-TTS/commit/63aead5deb7b21c1301c6e4dcd6be1edf19a1bbb) |
+| [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) ([mã nguồn](https://github.com/dkaraush/tinyasr)) | Nhận dạng lời nói (WebAssembly và model) | [Apache 2.0](licenses/TinyASR.txt) | [`c2e03f2`](https://github.com/dkaraush/tinyasr/commit/c2e03f26442ab2e4b9e14c3919a85eede2f86d84) |
+| [Silero VAD](https://github.com/snakers4/silero-vad) | Tìm đoạn có tiếng nói | [MIT](licenses/Silero-VAD.txt) | bản kèm TinyASR |
 
 `setup.sh` tải VieNeu-TTS về thư mục gốc, đúng phiên bản đã kiểm thử; mã nguồn của nó không nằm trong repo này. Phần dịch là code riêng của app, dựa theo cách làm của [rockbenben/subtitle-translator](https://github.com/rockbenben/subtitle-translator) ([giấy phép MIT](licenses/subtitle-translator.txt)). Máy đã cài bản cũ có thể xóa hai thư mục `subtitle-translator/` và `.tools/`, app không dùng nữa.
 
 Muốn dùng phiên bản khác: đổi mã commit trong `modules.txt`, xóa thư mục module rồi chạy lại `bash setup.sh`.
+
+## Nhận dạng lời nói
+
+Chưa có phụ đề thì bắt đầu ở tab **Nhận dạng**: chọn video hoặc file audio, chọn đúng ngôn ngữ đang nói, bấm **Nhận dạng**. Kết quả là phụ đề `.srt` có mốc thời gian; xem lại, sửa nếu cần, rồi bấm **Chuyển sang Dịch**. Video đã chọn được mở sẵn ở tab TTS và Mixer.
+
+| | Trong trình duyệt (mặc định) | Xử lý trên server |
+| --- | --- | --- |
+| Máy nhận dạng | Máy đang mở trang web | Máy chạy app |
+| Hợp khi | Server yếu, hoặc nhiều việc khác đang chạy | Mở bằng điện thoại hoặc máy yếu |
+
+- Hai cách dùng cùng bộ nhận dạng và model. Server luôn là nơi tách âm thanh bằng ffmpeg, nên file chọn từ máy khác vẫn phải upload lên app.
+- Hỗ trợ khoảng 75 ngôn ngữ. Model tải theo ngôn ngữ, mỗi gói 30–40 MB. Server chỉ tải **một lần**, giữ trong `.cache/stt` (Docker: volume `data`) và dùng chung cho mọi trình duyệt. Xóa thư mục này để lấy lại dung lượng.
+- Tốc độ đo trên Ryzen 7 5825U: khoảng 9 lần thời gian thực với một luồng CPU, tức phim 90 phút mất chừng 10 phút.
+- App không tự đoán ngôn ngữ. Chọn sai thì ra chữ vô nghĩa. Nhạc nền to hoặc nhiều người nói chồng nhau cũng làm giảm độ chính xác.
 
 ## Cách dịch
 
@@ -169,7 +185,7 @@ File xuất ra nằm trong `output/`, không ghi đè file cũ.
 - Video định dạng trình duyệt không phát được (HEVC, MKV, AVI…) sẽ được tạo bản xem trước. File xuất vẫn dùng hình gốc, không nén lại.
 - Video lớn: dán đường dẫn file thay vì upload để khỏi tốn thêm dung lượng.
 - App dành cho một người dùng. Mặc định chỉ nhận truy cập từ chính máy này; muốn mở từ máy khác phải đặt `VIDEOSUB_PASSWORD`.
-- Danh sách video và track mất khi tắt app; phụ đề được trình duyệt nhớ lại. File tạm trong `.cache/work` tự xóa sau 24 giờ, tính từ lần mở app kế tiếp.
+- Danh sách video và track mất khi tắt app; phụ đề được trình duyệt nhớ lại. Đóng trang khi đang nhận dạng thì phải làm lại. File tạm trong `.cache/work` tự xóa sau 24 giờ, tính từ lần mở app kế tiếp.
 
 ## Phát triển
 

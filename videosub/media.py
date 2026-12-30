@@ -15,7 +15,8 @@ AUDIO_CODECS = {
 }
 
 
-def probe(path: Path) -> dict:
+def probe(path: Path, audio_only: bool = False) -> dict:
+    """audio_only: nhận cả file không có hình (vcodec là None)."""
     r = subprocess.run(["ffprobe", "-v", "error", "-of", "json", "-show_format", "-show_streams", "-i", str(path)],
                        capture_output=True, text=True)
     try:
@@ -27,8 +28,9 @@ def probe(path: Path) -> dict:
     video = next((s for s in streams if s["codec_type"] == "video"
                   and not s.get("disposition", {}).get("attached_pic")), None)
     audio = next((s for s in streams if s["codec_type"] == "audio"), None)
-    if not video:
+    if not video and not (audio_only and audio):
         raise UserError("File không có hình ảnh video.")
+    video = video or {"codec_name": None}
     return {"duration": duration, "vcodec": video["codec_name"], "pix_fmt": video.get("pix_fmt", ""),
             "acodec": audio["codec_name"] if audio else None, "format": data["format"]["format_name"],
             "width": video.get("width"), "height": video.get("height")}

@@ -4,4 +4,5 @@ python-multipart>=0.0.9
 httpx>=0.27
 numpy
 soundfile
+wasmtime==51.0.0
 pytest>=8

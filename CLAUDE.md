@@ -12,12 +12,12 @@ bash install.sh                                # the README's curl one-liner: cl
 .venv/bin/pytest tests/test_core.py -k <name>  # single test
 ```
 
-- `videosub/`: `api.py` (FastAPI routes), `jobs.py` (background jobs, cancellable subprocesses and coroutines), `translator.py` (Google and LLM translation), `llm.py` (HTTP errors, chat call, connection test, name suggestions), `names.py`, `srt.py`, `tts.py`, `timeline.py`, `media.py`, `mixer.py`, `config.py`.
+- `videosub/`: `api.py` (FastAPI routes), `jobs.py` (background jobs, cancellable subprocesses and coroutines), `translator.py` (Google and LLM translation), `llm.py` (HTTP errors, chat call, connection test, name suggestions), `names.py`, `srt.py`, `stt.py`, `tts.py`, `timeline.py`, `media.py`, `mixer.py`, `config.py`.
 - `modules.txt` pins the upstream commits; `fetch-modules.sh` downloads them for both `setup.sh` and the `Dockerfile`.
 - The Docker image writes all data to `VIDEOSUB_DATA=/data`. `.github/workflows/docker.yml` tests it and pushes amd64 + arm64 to GHCR.
 - The image compiles its own FFmpeg with every decoder and demuxer but only the encoders and muxers the app writes: a new output format must be added to `Dockerfile` (configure names differ, e.g. `movtext`). It also leaves out `gradio`, `librosa` and `pytest`.
 - Without `VIDEOSUB_PASSWORD` only a localhost `Host` is accepted. With it, any host is, behind HTTP Basic.
-- `static/`: plain HTML/JS, no build step. `names.js` holds the shared helpers and the name manager; `app.js` holds the rest.
+- `static/`: plain HTML/JS, no build step. `names.js` holds the shared helpers and the name manager; `stt.js` and `stt-worker.js` hold the speech recognition tab; `app.js` holds the rest.
 - Long work returns `{"job": id}` and the UI polls `/api/jobs/{id}`. Raise `UserError` for messages meant for the user.
 - Media, tracks and file tokens live in memory only; subtitles are kept by the browser (localStorage).
 - `timeline.plan` is pure and works in samples. `write_track` must produce exactly `total` samples.
@@ -27,15 +27,25 @@ bash install.sh                                # the README's curl one-liner: cl
 
 ## What is being built
 
-A local Python web app, started with `bash run.sh` (checks venv, `ffmpeg` and model, then runs `python app.py`), with three tabs that feed each other, plus a settings tab (`config.DEFAULTS`; TTS parallelism resolves UI value, then env, then auto in `config.tts_plan`):
+A local Python web app, started with `bash run.sh` (checks venv, `ffmpeg` and model, then runs `python app.py`), with four tabs that feed each other, plus a settings tab (`config.DEFAULTS`; TTS parallelism resolves UI value, then env, then auto in `config.tts_plan`):
 
-1. **Dịch**: text or `.srt` in, translated `.srt` out, through Google's free endpoint (default until an AI is configured) or any **OpenAI-compatible** endpoint (OpenAI, OpenRouter, Ollama, vLLM, local proxy). The UI exposes base URL, API key, model, temperature, timeout, lines per batch, a connection test, and an editable system prompt with reset to default. Translation must preserve SRT indexes and timestamps and follow the name map.
+1. **Nhận dạng**: video or audio in, `.srt` in the source language out, through TinyASR in the browser (default) or on the server.
+2. **Dịch**: text or `.srt` in, translated `.srt` out, through Google's free endpoint (default until an AI is configured) or any **OpenAI-compatible** endpoint (OpenAI, OpenRouter, Ollama, vLLM, local proxy). The UI exposes base URL, API key, model, temperature, timeout, lines per batch, a connection test, and an editable system prompt with reset to default. Translation must preserve SRT indexes and timestamps and follow the name map.
    - The API key is masked in the UI, may come from env or an untracked local config, and must never be logged or committed.
    - Name maps are `Key=Value` lines (`Jin=Lý`) in `name/<lang>/<domain>.txt` (e.g. `name/vi/lich_su.txt`), chosen from a dropdown, uploadable/editable, and saved back after AI translation for reuse.
-2. **TTS & Video Sync**: takes the translated `.srt`; voice list with refresh, voice preview from typed text or one cue, video with subtitle overlay, quick re-translate with another map. Exports audio **exactly as long as the source video**.
-3. **Mixer**: extracts the original audio, denoises/ducks it, mixes in the TTS track, exports audio or video.
+3. **TTS & Video Sync**: takes the translated `.srt`; voice list with refresh, voice preview from typed text or one cue, video with subtitle overlay, quick re-translate with another map. Exports audio **exactly as long as the source video**.
+4. **Mixer**: extracts the original audio, denoises/ducks it, mixes in the TTS track, exports audio or video.
 
 Preview audio goes in its own gitignored folder (`preview_cache/` and `.cache/` are already ignored), keyed by `hash(voice_id + text + params)`, with a clear button.
+
+## Speech recognition (`stt.py`, `static/stt-worker.js`)
+
+- Browser and server run the same upstream `tinyasr*.wasm` (the server through `wasmtime`), so results match and no Rust or Node is needed. `_Engine` and `stt-worker.js` drive the same C API: change both together. One language per run; TinyASR never guesses it.
+- `stt_models.json` pins every file by commit URL, size and SHA-256. The server downloads each once into `.cache/stt` (file name includes the hash) and the browser only fetches `/api/stt/asset/...`, never Hugging Face. Keep it that way.
+- To bump TinyASR, update URLs, sizes and hashes together, and recheck `include/tinyasr.h`. Do not add it to `modules.txt`: its repo carries over 1 GB of models. The PyPI package `tinyasr` is an unrelated GPL binding without Linux arm64.
+- `to_cues` is pure and shared by both modes. `extract` must write a 44-byte WAV header, because the worker skips exactly that.
+- Media opened with `stt=true` may be audio only and has no browser proxy yet; `/api/media/{id}/view` makes it when the TTS or Mixer tab opens.
+- `wasmtime` is pinned exactly because its Python API changes between majors.
 
 ## Translation (`translator.py`, `llm.py`)
 

@@ -4,7 +4,7 @@
 #   PORT=8080 bash run.sh      đổi cổng (mặc định 11080)
 #   HOST=0.0.0.0 VIDEOSUB_PASSWORD=mat-khau bash run.sh      cho máy khác trong mạng truy cập
 # --check: chỉ kiểm tra môi trường, không chạy app.
-# --skip-model: chạy khi chưa có model TTS (chỉ dùng tab Dịch và Mixer).
+# --skip-model: chạy khi chưa có model TTS (chỉ dùng tab Nhận dạng, Dịch và Mixer).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 SKIP=0; CHECK=0; ARGS=()
@@ -16,7 +16,7 @@ err() { printf '\033[31m✖ %s\033[0m\n  → %s\n' "$1" "$2" >&2; ERR=1; }
 
 command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null || err "Thiếu ffmpeg/ffprobe" "sudo apt install ffmpeg"
 [ -d VieNeu-TTS ] || err "Thiếu thư mục VieNeu-TTS/" "bash setup.sh"
-if ! .venv/bin/python -c 'import fastapi, uvicorn, httpx, vieneu, apps' 2>/dev/null; then
+if ! .venv/bin/python -c 'import fastapi, uvicorn, httpx, wasmtime, vieneu, apps' 2>/dev/null; then
   err "Chưa có venv hoặc thiếu thư viện Python" "bash setup.sh"
 elif [ "$SKIP" = 0 ] && ! .venv/bin/python -m videosub.model_check v3turbo >/dev/null 2>&1; then
   err "Chưa tải model VieNeu-TTS v3 Turbo" "bash setup.sh   (hoặc: bash run.sh --skip-model)"
