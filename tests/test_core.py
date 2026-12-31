@@ -176,3 +176,65 @@ def test_written_track_has_exact_length(tmp_path, mode):
 def test_stretch_beyond_2x():
     x = np.sin(np.arange(48000) / 20).astype(np.float32)
     assert abs(len(timeline.stretch(x, 48000, 2.8)) - 48000 / 2.8) < 1500
+
+
+# ── Tách câu dài ──
+def _split(text, limit=42, start=10_000, end=16_000):
+    cues, stats = srt.split_long([Cue(5, start, end, text)], limit)
+    assert cues[0].start == start and cues[-1].end == end
+    assert all(a.end == b.start for a, b in zip(cues, cues[1:])) and all(c.start < c.end for c in cues)
+    return [c.text for c in cues], stats
+
+
+def test_split_prefers_sentence_end_then_comma():
+    assert _split("Hôm nay trời đẹp quá, chúng ta cùng nhau ra bờ sông câu cá đi.")[0] == [
+        "Hôm nay trời đẹp quá,", "chúng ta cùng nhau ra bờ sông câu cá đi."]
+    assert _split("Tôi đã nói rồi. Anh không được đến đó, nghe rõ chưa hả?")[0] == [
+        "Tôi đã nói rồi.", "Anh không được đến đó, nghe rõ chưa hả?"]
+
+
+def test_split_long_text_fits_and_loses_nothing():
+    text = "ngày xưa có một người thợ săn sống trong khu rừng già cùng con chó nhỏ của mình " * 4
+    parts, stats = _split(text.strip())
+    assert " ".join(parts) == text.strip() and max(map(len, parts)) <= 42 and min(map(len, parts)) > 20
+    assert stats == {"split": 1, "short": 0, "long": 0}
+
+
+def test_split_leaves_short_cues_alone_and_renumbers():
+    cues = [Cue(7, 0, 1000, "Một\nhai"), Cue(9, 1000, 3000, "một hai ba bốn năm"), Cue(12, 5000, 6000, "")]
+    assert srt.split_long(cues, 42) == (cues, {"split": 0, "short": 0, "long": 0})
+    out, _ = srt.split_long(cues, 10)
+    assert [c.index for c in out] == [1, 2, 3, 4]
+    assert (out[0].text, out[0].start, out[0].end) == ("Một\nhai", 0, 1000) and (out[-1].start, out[-1].end) == (5000, 6000)
+
+
+def test_split_formatting_tags():
+    assert _split('{\\an8}<font color="#fff ab">một hai ba <i>bốn năm</i></font>', 10)[0] == [
+        '{\\an8}<font color="#fff ab">một hai ba</font>', '{\\an8}<font color="#fff ab"><i>bốn năm</i></font>']
+    assert _split("<i>một hai ba bốn năm</i>", 10)[0] == ["<i>một hai ba</i>", "<i>bốn năm</i>"]
+
+
+def test_split_dialogue_lines():
+    assert _split("- Anh đi đâu\n- Tôi về nhà", 14)[0] == ["- Anh đi đâu", "- Tôi về nhà"]
+    assert _split("- Đi\n- Ừ\n- Tôi về nhà đây", 17)[0] == ["- Đi\n- Ừ", "- Tôi về nhà đây"]
+
+
+def test_split_chinese():
+    parts, _ = _split("今天天气真好，我们一起去河边钓鱼吧，你觉得怎么样？", 12)
+    assert "".join(parts) == "今天天气真好，我们一起去河边钓鱼吧，你觉得怎么样？"
+    assert max(map(len, parts)) <= 12 and not any(p[0] in "，？" for p in parts)
+
+
+def test_split_impossible_cases_are_reported():
+    assert _split("a" * 50) == (["a" * 50], {"split": 0, "short": 0, "long": 1})
+    assert _split("một hai ba bốn năm", 10, 0, 5) == (["một hai ba bốn năm"], {"split": 0, "short": 0, "long": 1})
+    assert _split("một hai ba bốn năm", 10, 0, 1000)[1] == {"split": 1, "short": 2, "long": 0}
+
+
+def test_split_api():
+    from videosub.api import app
+    client = TestClient(app, base_url="http://localhost")
+    cue = {"index": 1, "start": 0, "end": 4000, "text": "một hai ba bốn năm"}
+    r = client.post("/api/srt/split", json={"cues": [cue], "limit": 10}).json()
+    assert [c["text"] for c in r["cues"]] == ["một hai ba", "bốn năm"] and r["split"] == 1
+    assert client.post("/api/srt/split", json={"cues": [cue], "limit": 5}).status_code >= 400

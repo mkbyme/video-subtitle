@@ -178,6 +178,13 @@ Tang=Đường
 
 Bấm **Quản lý name** để tạo và sửa (dạng bảng hoặc text), nhập từ file. Sau khi dịch, **AI gợi ý name từ bản dịch** nhờ AI rút ra tên người, địa danh, tổ chức và danh xưng; bạn duyệt rồi mới lưu. Tính năng này cần khai báo AI, kể cả khi dịch bằng Google. Prompt sửa được trong Cài đặt; dòng trông như câu thoại luôn bị loại, dù prompt viết thế nào.
 
+## Tách câu dài
+
+Bản dịch có câu quá dài thì đặt số ký tự tối đa mỗi câu (mặc định 42) dưới ô **Bản dịch** rồi bấm **Tách câu**. Câu dài được chia thành nhiều phụ đề ngắn nối tiếp nhau, ưu tiên cắt ở cuối câu và dấu phẩy; thời gian chia theo độ dài chữ. Câu đủ ngắn giữ nguyên nội dung và mốc thời gian.
+
+- TTS đọc từng đoạn riêng nên có thể ngắt giọng ở chỗ tách.
+- Sau khi tách, số câu không còn khớp bản gốc nên chưa dùng được **Dịch lại nhanh**. Bấm **Hoàn tác tách** để trở về bản trước khi tách.
+
 ## Khớp giọng đọc với video
 
 | Chế độ | Khi câu đọc dài hơn khung thời gian |

@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import gzip
 import json
-import re
 import threading
 import time
 from pathlib import Path
@@ -15,7 +14,7 @@ import soundfile as sf
 
 from . import config, media, store
 from .jobs import Job, UserError
-from .srt import Cue
+from .srt import _CLOSE, _ends, _han, Cue
 
 SAMPLE_RATE = 16000
 CATALOG = json.loads((Path(__file__).parent / "stt_models.json").read_text(encoding="utf-8"))
@@ -163,18 +162,6 @@ PAUSE = 0.8          # giây lặng thì sang câu mới
 MAX_SECONDS = 7.0
 MAX_WIDTH = 84       # hai dòng 42 ký tự Latinh, hoặc 28 chữ Hán
 MIN_SECONDS = 0.7    # ngắn hơn thì khó kịp đọc
-_CLOSE = "\"'”’»)]」』）】"
-_ABBR = re.compile(r"(?:mr|mrs|ms|dr|prof|st|jr|sr|vs|no|tp|ts|ths|gs)\.|(?:[^\W\d_]\.)+", re.I)
-
-
-def _han(c: str) -> bool:
-    return "\u3040" <= c <= "\u30ff" or "\u3400" <= c <= "\u9fff" or "\uf900" <= c <= "\ufaff" or "\u3000" <= c <= "\u303f" \
-        or "\uff00" <= c <= "\uff65" or c >= "\U00020000"
-
-
-def _ends(text: str) -> bool:
-    t = text.rstrip(_CLOSE)
-    return t[-1:] != "" and t[-1] in ".?!…。？！।॥۔؟።" and not _ABBR.fullmatch(t.lstrip("\"'“‘(["))
 
 
 def _join(words: list[dict]) -> str:

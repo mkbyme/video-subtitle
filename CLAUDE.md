@@ -20,6 +20,7 @@ bash install.sh                                # the README's curl one-liner: cl
 - `static/`: plain HTML/JS, no build step. `names.js` holds the shared helpers and the name manager; `stt.js` and `stt-worker.js` hold the speech recognition tab; `app.js` holds the rest.
 - Long work returns `{"job": id}` and the UI polls `/api/jobs/{id}`. Raise `UserError` for messages meant for the user.
 - Media, tracks and file tokens live in memory only; subtitles are kept by the browser (localStorage).
+- `srt.split_long` (the Tách câu button) breaks the one-to-one match between source and translated cues. The UI therefore sets `S.source = null` and keeps the earlier pair in `S.unsplit` for undo and name suggestions; clear it with `dropUnsplit` whenever other subtitles are loaded.
 - `timeline.plan` is pure and works in samples. `write_track` must produce exactly `total` samples.
 - `README.md` has the user guide first, then the original spec.
 

@@ -1,5 +1,5 @@
 "use strict";
-const S = { source: null, cues: [], plain: null, media: null, track: null, mix: null, job: {}, voices: false, rev: 0, renderedRev: -1 };
+const S = { source: null, cues: [], unsplit: null, plain: null, media: null, track: null, mix: null, job: {}, voices: false, rev: 0, renderedRev: -1 };
 const LANGS = { auto: "Tự nhận", zh: "Trung (giản thể)", "zh-hant": "Trung (phồn thể)", en: "Anh", ja: "Nhật", ko: "Hàn", th: "Thái", fr: "Pháp", de: "Đức", es: "Tây Ban Nha", ru: "Nga", vi: "Việt" };
 const video = $("#video"), alt = $("#alt");
 const clock = (ms) => { const s = ms / 1000; return `${s >= 3600 ? Math.floor(s / 3600) + ":" : ""}${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${(s % 60).toFixed(1).padStart(4, "0")}`; };
@@ -169,6 +169,7 @@ action("#translate", "#translate-note", async () => {
   // Text thường chỉ có mốc thời gian giả, không đưa sang tab TTS.
   S.plainPairs = S.plain ? r.source.map((c, i) => [c.text, r.cues[i].text]) : null;
   S.source = S.plain ? null : r.source;
+  dropUnsplit();
   setCues(S.plain ? [] : r.cues);
   $("#out-text").value = S.plain ? r.plain : await dumpSrt(r.cues);
   translateNote("#translate-note", r);
@@ -181,6 +182,9 @@ async function applyOutput() {
   const cues = await parseSrt($("#out-text").value);
   if (!cues.length) throw new Error("Bản dịch không phải định dạng .srt hợp lệ.");
   if (S.source && S.source.length !== cues.length) S.source = null;
+  // Khác mốc đầu hoặc cuối nghĩa là đã dán phụ đề khác vào, bản trước khi tách không còn liên quan.
+  if (S.unsplit && (S.unsplit.cues[0].start !== cues[0].start || S.unsplit.cues.at(-1).end !== cues.at(-1).end)) dropUnsplit();
+  if (S.unsplit) S.unsplit.edited = true;
   setCues(cues); outEdited = false;
 }
 action("#to-tts", "#translate-note", async () => {
@@ -190,17 +194,45 @@ action("#to-tts", "#translate-note", async () => {
 $("#save-out").onclick = () => saveText(`${baseName}.${$("#set-target_lang").value}.${S.plain ? "txt" : "srt"}`, $("#out-text").value);
 // Mở thẳng file đã dịch thì S.source trống; khi đó lấy bản gốc đang có ở ô Nội dung.
 async function ensureSource() {
-  if (S.source || S.plainPairs) return;
+  const t = S.unsplit || S;
+  if (t.source || S.plainPairs) return;
   const cues = await parseSrt($("#src-text").value);
   if (!cues.length) throw new Error("Cần phụ đề gốc để tìm tên. Mở file .srt gốc ở ô Nội dung rồi bấm lại.");
-  if (cues.length !== S.cues.length) throw new Error(`Bản gốc có ${cues.length} câu, bản dịch có ${S.cues.length} câu nên không ghép được để tìm tên.`);
-  S.source = cues; setCues(S.cues);
+  if (cues.length !== t.cues.length) throw new Error(`Bản gốc có ${cues.length} câu, bản dịch có ${t.cues.length} câu nên không ghép được để tìm tên.`);
+  t.source = cues; setCues(S.cues);
 }
+// Tách câu làm bản dịch hết khớp từng câu với bản gốc, nên giữ cả hai bản trước khi tách trong S.unsplit.
+function dropUnsplit() { S.unsplit = null; note("#split-note", ""); }
+const splitLimit = $("#split-limit");
+splitLimit.value = localStorage.splitLimit || 42;
+splitLimit.onchange = () => { if (splitLimit.checkValidity()) localStorage.splitLimit = splitLimit.value; };
+action("#split", "#split-note", async () => {
+  if (S.plain) throw new Error("Text thường không có mốc thời gian nên không tách được. Hãy dịch file .srt.");
+  if (!splitLimit.checkValidity()) throw new Error("Số ký tự mỗi câu phải là số nguyên từ 10 đến 500.");
+  await applyOutput();
+  const before = S.cues, limit = splitLimit.valueAsNumber;
+  const r = await api("POST", "/api/srt/split", { cues: before, limit });
+  if (S.cues !== before || outEdited) throw new Error("Bản dịch vừa thay đổi trong lúc tách. Hãy bấm Tách câu lại.");
+  const long = r.long ? `${r.long} câu vẫn dài hơn ${limit} ký tự vì không có chỗ cắt hoặc thời gian quá ngắn.` : "";
+  if (!r.split) return note("#split-note", long || `Không có câu nào dài hơn ${limit} ký tự.`, long ? "warn" : "");
+  S.unsplit ||= { source: S.source, cues: before, edited: false };
+  S.source = null;
+  setCues(r.cues); $("#out-text").value = await dumpSrt(r.cues);
+  const warn = [r.short && `${r.short} đoạn hiện dưới 0,7 giây, có thể không kịp đọc.`, long].filter(Boolean);
+  note("#split-note", [`Đã tách ${r.split} câu: từ ${before.length} thành ${r.cues.length} câu. Muốn dịch lại nhanh ở tab TTS thì hoàn tác trước.`, ...warn].join("\n"), warn.length ? "warn" : "");
+});
+action("#unsplit", "#split-note", async () => {
+  if ((S.unsplit.edited || outEdited) && !confirm("Bạn đã sửa bản dịch sau khi tách. Hoàn tác sẽ bỏ các chỗ sửa đó. Tiếp tục?")) return;
+  const { source, cues } = S.unsplit;
+  dropUnsplit(); outEdited = false; S.source = source;
+  setCues(cues); $("#out-text").value = await dumpSrt(cues);
+  note("#split-note", "Đã trở về bản trước khi tách.");
+});
 action("#suggest", "#suggest-note", async () => {
   note("#suggest-note", "");
   await applyOutput(); await ensureSource();
   await saveSettings();
-  const pairs = (S.plainPairs || S.source.map((c, i) => [c.text, S.cues[i].text])).filter(([a, b]) => a && b);
+  const pairs = (S.plainPairs || (S.unsplit || S).source.map((c, i) => [c.text, (S.unsplit || S).cues[i].text])).filter(([a, b]) => a && b);
   const r = await runJob("#job-suggest", post("/api/names-suggest", { pairs }));
   if (!r) return;
   if (!r.pairs.length) return note("#suggest-note", r.rejected ? `AI không trả về tên riêng nào dùng được (đã loại ${r.rejected} dòng là câu thoại, từ thường hoặc sai dạng). Nếu bạn đã sửa prompt gợi ý name, hãy thử khôi phục mặc định trong Cài đặt.` : "AI không tìm thấy tên riêng nào.", r.rejected ? "warn" : "");
@@ -211,12 +243,12 @@ action("#suggest", "#suggest-note", async () => {
 // ── Danh sách câu ──
 let rows = [], order = [];
 function persist() {
-  try { localStorage.cues = JSON.stringify({ source: S.source, cues: S.cues, baseName }); } catch { /* quá lớn: chỉ mất phần tự khôi phục */ }
+  try { localStorage.cues = JSON.stringify({ source: S.source, cues: S.cues, unsplit: S.unsplit, baseName }); } catch { /* quá lớn: chỉ mất phần tự khôi phục */ }
 }
 function setCues(cues) {
   S.cues = cues; S.rev++;
   rows = cues.map((c, i) => {
-    const text = el("textarea", { value: c.text, rows: 1, spellcheck: false, ariaLabel: `Nội dung câu ${c.index}`, oninput() { c.text = text.value; S.rev++; syncOut(); refresh(); } });
+    const text = el("textarea", { value: c.text, rows: 1, spellcheck: false, ariaLabel: `Nội dung câu ${c.index}`, oninput() { c.text = text.value; if (S.unsplit) S.unsplit.edited = true; S.rev++; syncOut(); refresh(); } });
     const src = S.source?.[i]?.text;
     const pick = el("input", { type: "checkbox", ariaLabel: `Chọn câu ${c.index}`, onchange: refresh });
     const row = el("div", { className: "cue" }, pick,
@@ -245,7 +277,7 @@ async function openSrt(input) {
 $("#cue-file").onchange = async (e) => {
   try {
     const f = await openSrt(e.target); if (!f) return;
-    baseName = f.name.replace(/(\.vi)?\.srt$/i, ""); S.plain = false; S.plainPairs = null; outEdited = false;
+    baseName = f.name.replace(/(\.vi)?\.srt$/i, ""); S.plain = false; S.plainPairs = null; outEdited = false; dropUnsplit();
     if (S.source?.length !== f.cues.length || S.source.some((c, i) => c.start !== f.cues[i].start)) S.source = null;
     setCues(f.cues); $("#out-text").value = await dumpSrt(f.cues); refresh();
   } catch (err) { note("#render-note", err.message, "error"); }
@@ -254,7 +286,7 @@ $("#source-file").onchange = async (e) => {
   try {
     const f = await openSrt(e.target); if (!f) return;
     if (S.cues.length && f.cues.length !== S.cues.length) throw new Error(`Bản gốc có ${f.cues.length} câu, bản dịch có ${S.cues.length} câu nên không ghép được.`);
-    S.source = f.cues; setCues(S.cues.length ? S.cues : f.cues.map((c) => ({ ...c }))); note("#redo-note", `Đã nạp bản gốc ${f.name}.`);
+    S.source = f.cues; dropUnsplit(); setCues(S.cues.length ? S.cues : f.cues.map((c) => ({ ...c }))); note("#redo-note", `Đã nạp bản gốc ${f.name}.`);
   } catch (err) { note("#redo-note", err.message, "error"); }
 };
 $("#save-cues").onclick = async () => saveText(`${baseName}.vi.srt`, await dumpSrt(S.cues));
@@ -455,10 +487,11 @@ action("#mix-video", "#mix-note", () => mixExport({ kind: "video", cues: $("#mix
 function refresh() {
   const out = $("#out-text").value.trim() !== "" || S.cues.length > 0;
   $("#to-tts").disabled = $("#save-out").disabled = !out; $("#suggest").disabled = !out || S.job["job-suggest"];
+  $("#split").disabled = !out; $("#unsplit").hidden = !S.unsplit;
   const n = rows.filter((r) => r.pick.checked).length, busyRedo = S.job["job-redo"];
   $("#redo-picked").textContent = `Dịch lại câu đã chọn (${n})`;
   $("#redo-picked").disabled = !n || !S.source || busyRedo; $("#redo-all").disabled = !S.source || busyRedo;
-  $("#source-info").textContent = S.source ? "Dịch lại từ bản gốc bằng cách dịch đang chọn ở tab Dịch. Tích vào câu để chỉ dịch lại câu đó." : "Cần phụ đề gốc để dịch lại. Mở file .srt gốc có cùng số câu.";
+  $("#source-info").textContent = S.source ? "Dịch lại từ bản gốc bằng cách dịch đang chọn ở tab Dịch. Tích vào câu để chỉ dịch lại câu đó." : S.unsplit ? "Phụ đề đã tách câu nên không còn khớp với bản gốc. Bấm Hoàn tác tách ở tab Dịch rồi mới dịch lại được." : "Cần phụ đề gốc để dịch lại. Mở file .srt gốc có cùng số câu.";
   $("#tts-export").disabled = !S.track || S.job["job-export"]; $("#to-mixer").disabled = !S.track; $("#save-cues").disabled = !S.cues.length;
   $("[name=track][value=tts]").disabled = !S.track; $("[name=track][value=mix]").disabled = !S.mix;
   const ready = S.media && S.track;
@@ -488,7 +521,7 @@ addEventListener("DOMContentLoaded", async function init() {
   } catch (e) { note("#banner", e.message, "error"); }
   try {
     const saved = JSON.parse(localStorage.cues || "null");
-    if (saved?.cues?.length) { S.source = saved.source; baseName = saved.baseName; S.plain = false; setCues(saved.cues); $("#out-text").value = await dumpSrt(saved.cues); if (S.source) $("#src-text").value = await dumpSrt(S.source); }
+    if (saved?.cues?.length) { S.source = saved.source; S.unsplit = saved.unsplit || null; baseName = saved.baseName; S.plain = false; setCues(saved.cues); $("#out-text").value = await dumpSrt(saved.cues); const source = S.source || S.unsplit?.source; if (source) $("#src-text").value = await dumpSrt(source); }
   } catch { /* bản lưu hỏng: bắt đầu trống */ }
   refresh();
 });

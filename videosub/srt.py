@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import asdict, dataclass
+from unicodedata import category
 
 _T = r"(\d{1,3}):(\d{1,2}):(\d{1,2})[,.](\d{1,3})"
 _TIMING = re.compile(rf"^\s*{_T}\s*-->\s*{_T}")
@@ -86,3 +87,153 @@ def to_plain(cues: list[Cue], original: str) -> str:
     for c in cues:
         out[c.index - 1] = " ".join(c.text.split("\n"))
     return "\n".join(out)
+
+
+# ── Tách câu dài ─────────────────────────────────────────────────────────────
+
+_CLOSE = "\"'”’»)]」』）】"
+_ABBR = re.compile(r"(?:mr|mrs|ms|dr|prof|st|jr|sr|vs|no|tp|ts|ths|gs)\.|(?:[^\W\d_]\.)+", re.I)
+
+
+def _han(c: str) -> bool:
+    return "\u3040" <= c <= "\u30ff" or "\u3400" <= c <= "\u9fff" or "\uf900" <= c <= "\ufaff" or "\u3000" <= c <= "\u303f" \
+        or "\uff00" <= c <= "\uff65" or c >= "\U00020000"
+
+
+def _ends(text: str) -> bool:
+    t = text.rstrip(_CLOSE)
+    return t[-1:] != "" and t[-1] in ".?!…。？！।॥۔؟።" and not _ABBR.fullmatch(t.lstrip("\"'“‘(["))
+
+
+@dataclass
+class _Unit:
+    """Phần không được cắt rời: một từ, hoặc một chữ Hán kèm dấu câu."""
+    text: str
+    sep: str        # nối với phần đứng trước
+    newline: bool   # đứng đầu một dòng của câu gốc
+
+    @property
+    def plain(self) -> str:
+        return _TAG.sub("", self.text)
+
+
+_WORD = re.compile(rf"(?:{_TAG.pattern}|\S)+")
+_PIECE = re.compile(rf"{_TAG.pattern}|.", re.S)
+_POSITION = re.compile(r"\s*((?:\{\\[^}]*\})+)")
+_DASH = ("-", "–", "—")
+
+
+def _word_parts(word: str) -> list[str]:
+    """Chữ Hán, Kana viết liền nên cắt được giữa hai chữ; dấu câu không đứng đầu đoạn, dấu mở ngoặc không đứng cuối."""
+    parts, last, opening = [""], "", ""
+    for piece in _PIECE.findall(word):
+        if len(piece) > 1:  # thẻ: thẻ đóng theo chữ trước, thẻ mở theo chữ sau
+            if piece.startswith("</"):
+                parts[-1] += opening + piece
+                opening = ""
+            else:
+                opening += piece
+            continue
+        if last and (_han(last) or _han(piece)) and category(last) not in ("Ps", "Pi") \
+                and category(piece) not in ("Pe", "Pf", "Po", "Mn", "Mc") and piece not in "ー々":
+            parts.append("")
+        parts[-1] += opening + piece
+        last, opening = piece, ""
+    parts[-1] += opening
+    return parts
+
+
+def _units(text: str) -> list[_Unit]:
+    units: list[_Unit] = []
+    pending = ""  # thẻ mở đứng riêng, chờ chữ sau
+    for line in text.split("\n"):
+        first = True
+        for word in _WORD.findall(line):
+            for k, part in enumerate(_word_parts(word)):
+                part, pending = pending + part, ""
+                plain = _TAG.sub("", part)
+                if not plain:
+                    if units and part.startswith("</"):
+                        units[-1].text += part
+                    else:
+                        pending = part
+                    continue
+                prev = units[-1].plain if units else ""
+                if not first and prev in _DASH and units[-1].newline:
+                    units[-1].text += " " + part  # gạch đầu lời thoại đi liền với lời
+                    continue
+                if k or not prev or (_han(prev[-1]) and _han(plain[0])):
+                    sep = ""
+                else:
+                    sep = "\n" if first and plain[0] in _DASH else " "
+                units.append(_Unit(part, sep, first))
+                first = False
+    if pending and units:
+        units[-1].text += pending
+    return units
+
+
+def _cut_cost(a: _Unit, b: _Unit) -> float:
+    left, right = a.plain, b.plain
+    if _ends(left):
+        return 0
+    if b.newline:
+        return 0.1
+    if left.rstrip(_CLOSE)[-1:] in tuple(",;:，、；：،"):
+        return 0.3
+    return 1.2 if left[:1].isupper() and right[:1].isupper() else 0.8  # tránh cắt đôi tên riêng
+
+
+def _split_cue(cue: Cue, limit: int) -> list[Cue]:
+    position = m[1] if (m := _POSITION.match(cue.text)) else ""
+    units = _units(cue.text[m.end():] if m else cue.text)
+    sizes = [len(u.plain) for u in units]
+    if sum(sizes) + sum(len(u.sep) for u in units) <= limit:
+        return [cue]
+    # best[j]: (phí, điểm cắt trước đó, độ dài đoạn) khi chia xong j phần đầu.
+    best: list[tuple[float, int, int]] = [(0, 0, 0)]
+    for j in range(1, len(units) + 1):
+        after = _cut_cost(units[j - 1], units[j]) if j < len(units) else 0
+        size, options = 0, []
+        for i in range(j - 1, -1, -1):
+            size += sizes[i] + (len(units[i + 1].sep) if i + 1 < j else 0)
+            if size > limit and i < j - 1:
+                break
+            options.append((best[i][0] + 1 + (1 - size / limit) ** 2 + after, i, size))
+        best.append(min(options))
+    cuts, j = [], len(units)
+    while j:
+        cuts.append((best[j][1], j, best[j][2]))
+        j = best[j][1]
+    cuts.reverse()
+    span, total = cue.end - cue.start, sum(size for *_, size in cuts)
+    if len(cuts) < 2 or span < total:  # mỗi ký tự chưa được 1 ms: mốc thời gian hỏng, để yên
+        return [cue]
+    out, opened, done = [], [], 0
+    for i, j, size in cuts:
+        body = units[i].text + "".join(u.sep + u.text for u in units[i + 1:j])
+        head = "".join(opened)
+        for tag in INNER_TAG.findall(body):
+            if not tag.startswith("</"):
+                opened.append(tag)
+            elif opened:
+                opened.pop()
+        tail = "".join(f"</{re.match(r'<([a-zA-Z]+)', t)[1]}>" for t in reversed(opened))
+        start = cue.start + span * done // total
+        done += size
+        out.append(Cue(cue.index, start, cue.start + span * done // total, position + head + body + tail))
+    return out
+
+
+def split_long(cues: list[Cue], limit: int) -> tuple[list[Cue], dict]:
+    """Chia câu dài hơn `limit` ký tự (không tính thẻ) thành các phụ đề nối tiếp nhau, thời gian chia theo số ký tự.
+
+    Trả thêm số câu đã tách, số đoạn hiện quá ngắn để kịp đọc và số câu vẫn dài hơn giới hạn."""
+    groups = [_split_cue(c, limit) for c in cues]
+    parts = [c for g in groups if len(g) > 1 for c in g]
+    out = [c for g in groups for c in g]
+    stats = {"split": sum(len(g) > 1 for g in groups), "short": sum(c.end - c.start < 700 for c in parts),
+             "long": sum(len(spoken(c.text)) > limit for c in out)}
+    if stats["split"]:
+        out = [Cue(n, c.start, c.end, c.text) for n, c in enumerate(out, 1)]
+    return out, stats

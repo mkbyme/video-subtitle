@@ -183,6 +183,17 @@ def dump_srt(cues: list[CueIn]) -> str:
     return srt.dump([c.cue() for c in cues])
 
 
+class SplitIn(BaseModel):
+    cues: list[CueIn]
+    limit: int = Field(ge=10, le=500)
+
+
+@app.post("/api/srt/split")
+def split_srt(body: SplitIn) -> dict:
+    cues, stats = srt.split_long([c.cue() for c in body.cues], body.limit)
+    return {"cues": [c.dict() for c in cues], **stats}
+
+
 class MapRef(BaseModel):
     lang: str
     domain: str
