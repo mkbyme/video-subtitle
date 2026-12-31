@@ -11,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from videosub import api, jobs, media, srt, stt, translator
+from videosub import store as files  # noqa: E402
 from videosub.jobs import Cancelled, Job, UserError
 
 
@@ -97,9 +98,8 @@ def store(monkeypatch):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     info = {"size": len(body), "sha256": hashlib.sha256(body).hexdigest(), "url": f"http://127.0.0.1:{server.server_port}/m"}
     monkeypatch.setattr(stt, "FILES", {n: info for n in ("m.gz", stt.VAD, stt.WASM, stt.WASM_RELAXED)})
-    monkeypatch.setattr(stt, "_locks", {n: threading.Lock() for n in stt.FILES})
     monkeypatch.setattr(stt, "LANGS", {"en": {"code": "en", "model": "m.gz"}})
-    monkeypatch.setattr(stt, "_verified", set())
+    monkeypatch.setattr(files, "_verified", set())
     yield state
     server.shutdown()
     server.server_close()
@@ -112,7 +112,7 @@ def leftovers():
 def test_asset_downloads_once(store):
     path = stt.asset(Job("t"), "m.gz")
     assert path.read_bytes() == store.body
-    stt._verified.clear()  # như vừa khởi động lại app
+    files._verified.clear()  # như vừa khởi động lại app
     assert stt.asset(Job("t"), "m.gz") == path and store.hits == 1
 
 
@@ -135,7 +135,7 @@ def test_bad_content_is_not_kept(store):
 def test_corrupted_cache_is_downloaded_again(store):
     path = stt.asset(Job("t"), "m.gz")
     path.write_bytes(b"z" * len(store.body))
-    stt._verified.clear()
+    files._verified.clear()
     assert stt.asset(Job("t"), "m.gz").read_bytes() == store.body and store.hits == 2
 
 

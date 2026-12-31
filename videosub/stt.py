@@ -5,17 +5,15 @@ Trình duyệt và server chạy cùng một file .wasm. Trình duyệt chỉ l�
 from __future__ import annotations
 
 import gzip
-import hashlib
 import json
 import re
 import threading
 import time
 from pathlib import Path
 
-import httpx
 import soundfile as sf
 
-from . import config, media
+from . import config, media, store
 from .jobs import Job, UserError
 from .srt import Cue
 
@@ -25,8 +23,6 @@ FILES: dict[str, dict] = CATALOG["files"]
 LANGS: dict[str, dict] = {x["code"]: x for x in CATALOG["langs"]}
 VAD, WASM, WASM_RELAXED = "silero_vad.onnx.gz", "tinyasr.wasm", "tinyasr-relaxed.wasm"
 
-_locks = {name: threading.Lock() for name in FILES}
-_verified: set[Path] = set()   # file đã kiểm sha256 trong lần chạy này
 _run_lock = threading.Lock()   # nhận dạng ngốn CPU và RAM, mỗi lúc một việc
 _module = None                 # (engine, module) đã biên dịch
 
@@ -46,67 +42,12 @@ def _path(name: str) -> Path:
 
 def cached(name: str) -> Path | None:
     """File đã tải đủ và đúng nội dung, không thì None."""
-    path, want = _path(name), FILES[name]
-    try:
-        if path.stat().st_size != want["size"]:
-            return None
-        if path not in _verified:
-            if hashlib.sha256(path.read_bytes()).hexdigest() != want["sha256"]:
-                return None
-            _verified.add(path)
-        return path
-    except OSError:
-        return None
-
-
-def _acquire(lock: threading.Lock, job: Job, message: str) -> None:
-    while not lock.acquire(timeout=0.3):
-        job.update(message=message)
-        job.check()
-
-
-def _download(job: Job, name: str) -> Path:
-    path, want, label = _path(name), FILES[name], f"Server đang tải {name}"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    part = path.with_suffix(".part")
-    digest, got = hashlib.sha256(), 0
-    try:
-        with httpx.stream("GET", want["url"], follow_redirects=True, timeout=httpx.Timeout(60, connect=10),
-                          headers={"Accept-Encoding": "identity"}) as r, part.open("wb") as f:
-            r.raise_for_status()
-            for chunk in r.iter_raw(1 << 18):
-                job.check()
-                f.write(chunk)
-                digest.update(chunk)
-                got += len(chunk)
-                job.update(got / want["size"], f"{label}: {got / 1e6:.0f}/{want['size'] / 1e6:.0f} MB")
-        if got != want["size"] or digest.hexdigest() != want["sha256"]:
-            raise UserError(f"File {name} tải về không đúng nội dung. Hãy thử lại.")
-        part.replace(path)
-        _verified.add(path)
-        return path
-    finally:
-        part.unlink(missing_ok=True)
+    return store.cached(_path(name), FILES[name])
 
 
 def asset(job: Job, name: str) -> Path:
-    """Đường dẫn file model; thiếu mới tải. Nhiều việc cùng cần một file thì chỉ tải một lần."""
-    _acquire(_locks[name], job, "Đang chờ model tải xong…")
-    try:
-        if path := cached(name):
-            return path
-        for attempt in range(3):
-            try:
-                return _download(job, name)
-            except httpx.HTTPError as e:
-                if attempt == 2:
-                    raise UserError(f"Server không tải được {name} ({type(e).__name__}). Kiểm tra mạng rồi thử lại.") from None
-                for _ in range(10 * (attempt + 1)):
-                    job.check()
-                    time.sleep(0.2)
-        raise AssertionError
-    finally:
-        _locks[name].release()
+    """Đường dẫn file model; thiếu mới tải."""
+    return store.fetch(job, _path(name), FILES[name], name)
 
 
 def needed(lang: str) -> list[str]:
@@ -119,11 +60,7 @@ def prepare(job: Job, lang: str) -> None:
 
 
 def ready(name: str) -> bool:
-    """Bản nhanh của cached() cho danh sách trên giao diện: chỉ xem size."""
-    try:
-        return _path(name).stat().st_size == FILES[name]["size"]
-    except OSError:
-        return False
+    return store.ready(_path(name), FILES[name])
 
 
 # ── Audio và nhận dạng ───────────────────────────────────────────────────────
@@ -205,7 +142,7 @@ class _Engine:
 def transcribe(job: Job, wav: Path, lang: str) -> list[dict]:
     """Các từ {text, start, end, join?} (giây) của cả file."""
     prepare(job, lang)
-    _acquire(_run_lock, job, "Đang chờ lượt nhận dạng trước…")
+    store.acquire(_run_lock, job, "Đang chờ lượt nhận dạng trước…")
     try:
         job.update(0, "Đang nạp model…")
         engine, words = _Engine(job, lang), []

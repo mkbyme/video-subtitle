@@ -47,7 +47,7 @@ jobs:
       - name: Kiểm thử image
         run: |
           docker run --rm video-subtitle:test sh -c \
-            'python -c "import vieneu, onnxruntime, wasmtime, videosub.api, vieneu_utils.phonemize_text" && ffmpeg -v error -version | head -1'
+            'python -c "import vieneu, onnxruntime, wasmtime, ctranslate2, sentencepiece, videosub.api, vieneu_utils.phonemize_text" && ffmpeg -v error -version | head -1'
           # FFmpeg tự build phải đọc được các loại video thường gặp.
           docker run --rm video-subtitle:test ffmpeg -v error -decoders > decoders.txt
           for d in h264 hevc vvc libdav1d vp8 vp9 mpeg2video mpeg4 wmv3 vc1 prores rv40 aac ac3 eac3 dca truehd opus vorbis wmav2; do

@@ -16,7 +16,7 @@ err() { printf '\033[31m✖ %s\033[0m\n  → %s\n' "$1" "$2" >&2; ERR=1; }
 
 command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null || err "Thiếu ffmpeg/ffprobe" "sudo apt install ffmpeg"
 [ -d VieNeu-TTS ] || err "Thiếu thư mục VieNeu-TTS/" "bash setup.sh"
-if ! .venv/bin/python -c 'import fastapi, uvicorn, httpx, wasmtime, vieneu, apps' 2>/dev/null; then
+if ! .venv/bin/python -c 'import fastapi, uvicorn, httpx, wasmtime, ctranslate2, sentencepiece, vieneu, apps' 2>/dev/null; then
   err "Chưa có venv hoặc thiếu thư viện Python" "bash setup.sh"
 elif [ "$SKIP" = 0 ] && ! .venv/bin/python -m videosub.model_check v3turbo >/dev/null 2>&1; then
   err "Chưa tải model VieNeu-TTS v3 Turbo" "bash setup.sh   (hoặc: bash run.sh --skip-model)"

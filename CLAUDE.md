@@ -12,7 +12,7 @@ bash install.sh                                # the README's curl one-liner: cl
 .venv/bin/pytest tests/test_core.py -k <name>  # single test
 ```
 
-- `videosub/`: `api.py` (FastAPI routes), `jobs.py` (background jobs, cancellable subprocesses and coroutines), `translator.py` (Google and LLM translation), `llm.py` (HTTP errors, chat call, connection test, name suggestions), `names.py`, `srt.py`, `stt.py`, `tts.py`, `timeline.py`, `media.py`, `mixer.py`, `config.py`.
+- `videosub/`: `api.py` (FastAPI routes), `jobs.py` (background jobs, cancellable subprocesses and coroutines), `translator.py` (Google and LLM translation), `offline.py` (local CTranslate2 translation), `store.py` (pinned model downloads), `llm.py` (HTTP errors, chat call, connection test, name suggestions), `names.py`, `srt.py`, `stt.py`, `tts.py`, `timeline.py`, `media.py`, `mixer.py`, `config.py`.
 - `modules.txt` pins the upstream commits; `fetch-modules.sh` downloads them for both `setup.sh` and the `Dockerfile`.
 - The Docker image writes all data to `VIDEOSUB_DATA=/data`. `.github/workflows/docker.yml` tests it and pushes amd64 + arm64 to GHCR.
 - The image compiles its own FFmpeg with every decoder and demuxer but only the encoders and muxers the app writes: a new output format must be added to `Dockerfile` (configure names differ, e.g. `movtext`). It also leaves out `gradio`, `librosa` and `pytest`.
@@ -30,7 +30,7 @@ bash install.sh                                # the README's curl one-liner: cl
 A local Python web app, started with `bash run.sh` (checks venv, `ffmpeg` and model, then runs `python app.py`), with four tabs that feed each other, plus a settings tab (`config.DEFAULTS`; TTS parallelism resolves UI value, then env, then auto in `config.tts_plan`):
 
 1. **Nhận dạng**: video or audio in, `.srt` in the source language out, through TinyASR in the browser (default) or on the server.
-2. **Dịch**: text or `.srt` in, translated `.srt` out, through Google's free endpoint (default until an AI is configured) or any **OpenAI-compatible** endpoint (OpenAI, OpenRouter, Ollama, vLLM, local proxy). The UI exposes base URL, API key, model, temperature, timeout, lines per batch, a connection test, and an editable system prompt with reset to default. Translation must preserve SRT indexes and timestamps and follow the name map.
+2. **Dịch**: text or `.srt` in, translated `.srt` out, through Google's free endpoint (default until an AI is configured), any **OpenAI-compatible** endpoint (OpenAI, OpenRouter, Ollama, vLLM, local proxy), or AI Offline (zh → vi and en → vi only). The UI exposes base URL, API key, model, temperature, timeout, lines per batch, a connection test, and an editable system prompt with reset to default. Translation must preserve SRT indexes and timestamps and follow the name map.
    - The API key is masked in the UI, may come from env or an untracked local config, and must never be logged or committed.
    - Name maps are `Key=Value` lines (`Jin=Lý`) in `name/<lang>/<domain>.txt` (e.g. `name/vi/lich_su.txt`), chosen from a dropdown, uploadable/editable, and saved back after AI translation for reuse.
 3. **TTS & Video Sync**: takes the translated `.srt`; voice list with refresh, voice preview from typed text or one cue, video with subtitle overlay, quick re-translate with another map. Exports audio **exactly as long as the source video**.
@@ -51,7 +51,7 @@ Preview audio goes in its own gitignored folder (`preview_cache/` and `.cache/` 
 
 Pure Python with `httpx`; it replaced the `subtitle-translator` CLI in December 2026 to drop Node and its ~660 packages. Do not reintroduce that dependency, even though the original spec in `README.md` asks for it.
 
-- `method` is `gtxFreeAPI` (Google) or `llm`. Unset, `config.settings()` picks `llm` only if a model or a non-default base URL is saved.
+- `method` is `gtxFreeAPI` (Google), `llm` or `offline`. Unset, `config.settings()` picks `llm` only if a model or a non-default base URL is saved.
 - Only cue text is sent. Results are cached per cue in `.cache/translate.db`; everything that changes the output belongs in the cache key, speed settings and the API key do not.
 - `_Run.batch` is shared by both methods: it retries 429/5xx, splits a batch when its content is the problem, keeps the source text of cues that still fail, and raises `_Stop` when more calls are pointless (401/403/404, unreachable host, quota gone).
 - LLM: batches of `[TRANSLATE_N]…[/TRANSLATE_N]`, so a custom prompt must not tell the model to drop tags or output SRT. Glossary terms found in the batch go in the prompt; cues that break them get one strict retry.
@@ -59,6 +59,14 @@ Pure Python with `httpx`; it replaced the `subtitle-translator` CLI in December 
 - `google_concurrent_lines` caps cues in flight across requests, not requests.
 - `llm.pick_names` filters suggestions in code because models copy whole dialogue lines; keep that filter independent of the editable `suggest_prompt`.
 - Connection failure and slow response are different errors (`ApiError.kind`), and connecting times out after 5 s.
+
+## Offline translation (`offline.py`)
+
+- Two one-way Marian models on the server through `ctranslate2`, pinned in `offline_models.json` by commit, size and SHA-256. There is no browser mode: HachimiMT-60-QT has no official ONNX, and the community export does not load in Transformers.js.
+- Glossary terms are replaced by `MARKS` before translating and restored after. Both models copied every mark in our tests but mangle Vietnamese names left in the source, so do not substitute names directly. Cues whose marks are lost or repeated are translated without them and reported.
+- English must be sent one sentence at a time (the model drops the rest). Do not set `no_repeat_ngram_size`: it corrupts Chinese names.
+- Bump `RULES` when sentence splitting or name handling changes, because it is part of the cache key. A model bump changes the key through its commit.
+- In the HTML, `data-method` lists the methods an element is shown for.
 
 ## Integrating VieNeu-TTS (Python >= 3.10, uv)
 

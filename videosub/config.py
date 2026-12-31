@@ -55,7 +55,7 @@ Quy tắc:
 - Không giải thích. Không có tên riêng nào thì để trống."""
 
 DEFAULTS = {
-    "method": "",                # "gtxFreeAPI" (Google miễn phí) hoặc "llm"; trống: xem settings()
+    "method": "",                # "gtxFreeAPI" (Google miễn phí), "llm" hoặc "offline"; trống: xem settings()
     "google_chunk_size": 500,    # ký tự mỗi request
     "google_concurrent_lines": 100,
     "google_delay_ms": 200,

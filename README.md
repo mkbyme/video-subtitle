@@ -105,6 +105,8 @@ Trên điện thoại cùng Wi-Fi, mở `http://<IP máy tính>:11080`; tên đ�
 | [pnnbao97/VieNeu-TTS](https://github.com/pnnbao97/VieNeu-TTS) | Đọc tiếng Việt (thư viện Python) | Apache 2.0 | [`63aead5`](https://github.com/pnnbao97/VieNeu-TTS/commit/63aead5deb7b21c1301c6e4dcd6be1edf19a1bbb) |
 | [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) ([mã nguồn](https://github.com/dkaraush/tinyasr)) | Nhận dạng lời nói (WebAssembly và model) | [Apache 2.0](licenses/TinyASR.txt) | [`c2e03f2`](https://github.com/dkaraush/tinyasr/commit/c2e03f26442ab2e4b9e14c3919a85eede2f86d84) |
 | [Silero VAD](https://github.com/snakers4/silero-vad) | Tìm đoạn có tiếng nói | [MIT](licenses/Silero-VAD.txt) | bản kèm TinyASR |
+| [HachimiMT-60-QT](https://huggingface.co/ngocdang83/HachimiMT-60-QT) của ngocdang83 | Dịch offline Trung → Việt | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | [`82ec4ff`](https://huggingface.co/ngocdang83/HachimiMT-60-QT/tree/82ec4ffda804adf4b4f7eaab63f1a34f4ec84a93) |
+| [opus-mt-en-vi](https://huggingface.co/Helsinki-NLP/opus-mt-en-vi) của Helsinki-NLP, [bản CTranslate2](https://huggingface.co/Younicorn/opus-mt-en-vi-CT2) của Younicorn | Dịch offline Anh → Việt | [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0) | [`9771011`](https://huggingface.co/Younicorn/opus-mt-en-vi-CT2/tree/97710114a9cc951a4ed18a709ced6a9b11217aee) |
 
 `setup.sh` tải VieNeu-TTS về thư mục gốc, đúng phiên bản đã kiểm thử; mã nguồn của nó không nằm trong repo này. Phần dịch là code riêng của app, dựa theo cách làm của [rockbenben/subtitle-translator](https://github.com/rockbenben/subtitle-translator) ([giấy phép MIT](licenses/subtitle-translator.txt)). Máy đã cài bản cũ có thể xóa hai thư mục `subtitle-translator/` và `.tools/`, app không dùng nữa.
 
@@ -126,7 +128,7 @@ Chưa có phụ đề thì bắt đầu ở tab **Nhận dạng**: chọn video 
 
 ## Cách dịch
 
-Chọn ở tab Cài đặt > **Cách dịch**. Khi chưa khai báo AI, app tự dùng Google.
+Chọn ở ô **Dịch bằng** trong tab Dịch, hoặc ở tab Cài đặt > **Cách dịch**. Khi chưa khai báo AI, app tự dùng Google.
 
 **Google miễn phí** không cần key hay model, chỉ cần Internet. Nội dung phụ đề được gửi tới Google. Đây là cổng không chính thức nên có thể bị giới hạn hoặc ngừng bất cứ lúc nào. Tên trong bộ name được giữ đúng; nếu câu gốc không phải tiếng Trung, Nhật, Hàn thì hãy chọn ngôn ngữ nguồn thay vì để "Tự nhận".
 
@@ -151,6 +153,18 @@ API key (server local thường không cần) lấy theo thứ tự:
 2. Biến môi trường `VIDEOSUB_API_KEY`, rồi `OPENAI_API_KEY`.
 
 Key không hiện lại đầy đủ trên giao diện và không ghi vào log.
+
+**AI Offline** dịch ngay trên máy chạy app, không cần key và không gửi phụ đề ra ngoài. Mỗi model chỉ dịch một chiều sang tiếng Việt:
+
+| Chiều | Model | Dung lượng | Đo trên Ryzen 7 5825U |
+| --- | --- | --- | --- |
+| Trung (giản thể) → Việt | HachimiMT-60-QT | 60 MB | khoảng 140 câu/giây |
+| Anh → Việt | opus-mt-en-vi | 75 MB | khoảng 35 câu/giây |
+
+- Chọn ngôn ngữ nào thì dùng model đó. Bấm **Tải model**, hoặc bấm **Dịch** thì app tự tải. Mỗi model chỉ tải một lần, giữ trong `.cache/translate-models`; sau đó không cần Internet.
+- Model Trung → Việt theo văn phong truyện, luôn xưng ta, ngươi, hắn, nàng, kể cả phim hiện đại.
+- Model dịch từng câu riêng, không nhìn câu trước sau và không nhận prompt, nên lời thoại khó sẽ kém Google hoặc AI.
+- Bộ name vẫn dùng được. Câu nào không áp dụng được tên thì app báo số câu để bạn sửa. Thẻ định dạng nằm giữa câu (ví dụ chỉ in nghiêng một từ) bị bỏ, thẻ bao cả dòng thì được giữ.
 
 ## Bộ name (map tên riêng)
 

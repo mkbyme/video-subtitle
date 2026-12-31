@@ -1,4 +1,4 @@
-"""Dịch phụ đề qua Google miễn phí hoặc endpoint OpenAI-compatible.
+"""Dịch phụ đề qua Google miễn phí, endpoint OpenAI-compatible, hoặc model chạy trên máy (offline.py).
 
 Cách gọi Google (translateHtml) và cách đánh dấu lô [TRANSLATE_N] dựa theo rockbenben/subtitle-translator
 (MIT, xem licenses/subtitle-translator.txt). Chỉ chữ của câu được gửi đi; index và mốc thời gian ở lại đây."""
@@ -14,9 +14,10 @@ from typing import Awaitable, Callable, Iterable
 
 import httpx
 
-from . import config, llm, names, srt
+from . import config, llm, names, offline, srt
 from .jobs import Job, UserError, run_async
 from .llm import ApiError
+from .srt import INNER_TAG, split_format
 
 GOOGLE_URL = "https://translate-pa.googleapis.com/v1/translateHtml"
 # Key công khai nằm trong widget dịch trang web của Google, không phải key của ai.
@@ -181,24 +182,6 @@ def _chunks(texts: list[str], todo: list[int], size: int) -> list[list[int]]:
     return out
 
 
-_FORMAT = r"</?(?:i|b|u|s|font)\b[^<>]*>|\{\\[^{}]*\}"  # thẻ của phụ đề: <i>, <font …>, {\an8}
-_EDGE_FORMAT = re.compile(rf"((?:{_FORMAT}|\s)*)(.*?)((?:{_FORMAT}|\s)*)", re.S | re.I)
-_INNER_TAG = re.compile(r"(</?(?:i|b|u|s|font)\b[^<>]*>)", re.I)
-
-
-def _split_format(line: str) -> tuple[str, str, str]:
-    """(thẻ đầu dòng, phần cần dịch, thẻ cuối dòng). Thẻ mở/đóng cặp với thẻ nằm giữa dòng thì để lại trong phần cần dịch."""
-    head, body, tail = _EDGE_FORMAT.fullmatch(line).groups()
-    def surplus() -> int:
-        tags = _INNER_TAG.findall(body)
-        return len(tags) - 2 * sum(t.startswith("</") for t in tags)
-    while surplus() > 0 and (m := re.match(r"\s*</[^<>]*>", tail)):
-        body, tail = body + m[0], tail[m.end():]
-    while surplus() < 0 and (m := re.search(r"<[^/<>][^<>]*>\s*$", head)):
-        body, head = m[0] + body, head[:m.start()]
-    return head, body, tail
-
-
 def _to_html(text: str, finder: re.Pattern | None, glossary: dict[str, str]) -> str:
     """Tên trong bảng được thay sẵn và đánh dấu "không dịch"; để trần thì Google sửa cả tên (Trương Tam -> Trương Tâm)."""
     def plain(s: str) -> str:
@@ -207,7 +190,7 @@ def _to_html(text: str, finder: re.Pattern | None, glossary: dict[str, str]) -> 
             out += [html.escape(s[at:m.start()], quote=False), f'<span translate="no">{html.escape(glossary[m[0]], quote=False)}</span>']
             at = m.end()
         return "".join(out) + html.escape(s[at:], quote=False)
-    return "".join(s if n % 2 else plain(s) for n, s in enumerate(_INNER_TAG.split(text)))
+    return "".join(s if n % 2 else plain(s) for n, s in enumerate(INNER_TAG.split(text)))
 
 
 def _from_html(text: str) -> str:
@@ -222,7 +205,7 @@ async def _google(run: _Run, client: httpx.AsyncClient, texts: list[str], todo: 
     async def ask(ids: list[int]) -> dict[int, str]:
         # Google gộp dấu xuống dòng thành dấu cách, nên mỗi dòng là một phần tử riêng.
         # Thẻ ở đầu và cuối dòng giữ lại đây, vì <i> thường mở ở dòng này và đóng ở dòng sau.
-        parts = [(i, _split_format(line)) for i in ids for line in texts[i].splitlines() if line.strip()]
+        parts = [(i, split_format(line)) for i in ids for line in texts[i].splitlines() if line.strip()]
         lines = [_to_html(body, finder, glossary) for _, (_, body, _) in parts if body]
         if not lines:
             return {i: texts[i] for i in ids}
@@ -340,10 +323,13 @@ def translate(job: Job, cues: list[srt.Cue], cfg: dict, key: str, terms: list[tu
     filled = [i for i, c in enumerate(cues) if c.text.strip()]
     if not filled:
         raise UserError("Không có nội dung để dịch.")
-    google, source, target = cfg["method"] != "llm", cfg["source_lang"], cfg["target_lang"]
+    method, source, target = cfg["method"], cfg["source_lang"], cfg["target_lang"]
+    google = method not in ("llm", "offline")
     if source == target:
         raise UserError("Ngôn ngữ nguồn và đích đang giống nhau.")
-    url = "" if google else llm.endpoint(cfg["base_url"])
+    if method == "offline":
+        offline.check(source, target)
+    url = llm.endpoint(cfg["base_url"]) if method == "llm" else ""
     texts = [cues[i].text for i in filled]
     glossary, finder, notes = dict(terms), names.pattern([k for k, _ in terms]), []
 
@@ -353,10 +339,13 @@ def translate(job: Job, cues: list[srt.Cue], cfg: dict, key: str, terms: list[tu
         if not source or source == target:
             source, finder = "auto", None
             notes.append("Chưa áp dụng bộ name vì không đoán được ngôn ngữ nguồn. Hãy chọn ngôn ngữ ở ô Từ rồi dịch lại.")
+    if method == "offline" and (_guess_lang(texts) == "zh") != (source == "zh"):
+        notes.append("Phụ đề có vẻ không phải ngôn ngữ đã chọn ở ô Từ. Nếu bản dịch sai, hãy đổi ô đó rồi dịch lại.")
     used = [{m[0]: glossary[m[0]] for m in finder.finditer(t)} if finder else {} for t in texts]
 
     # Mọi thứ làm đổi kết quả đều nằm trong khóa cache; key và tốc độ gọi thì không.
-    scope = ["google"] if google else ["llm", url, cfg["model"].strip(), cfg["temperature"], cfg["system_prompt"]]
+    scope = (["google"] if google else offline.scope(source) if method == "offline" else
+             ["llm", url, cfg["model"].strip(), cfg["temperature"], cfg["system_prompt"]])
     keys = [hashlib.sha256(json.dumps([*scope, source, target, sorted(u.items()), t]).encode()).hexdigest() for t, u in zip(texts, used)]
     cache = _Cache()
     run = _Run(job, len(texts), lambda got: cache.put((keys[i], t) for i, t in got.items()))
@@ -364,14 +353,17 @@ def translate(job: Job, cues: list[srt.Cue], cfg: dict, key: str, terms: list[tu
         if use_cache:
             run.done = {i: t for i, k in enumerate(keys) if (t := cache.get(k)) is not None}
         run.progress()
+        todo = [i for i in range(len(texts)) if i not in run.done]
 
         async def main() -> None:
-            todo = [i for i in range(len(texts)) if i not in run.done]
             async with httpx.AsyncClient(limits=httpx.Limits(max_connections=None)) as client:
                 await (_google(run, client, texts, todo, source, cfg, finder, glossary) if google else _ai(run, client, texts, todo, cfg, key, used))
 
         try:
-            run_async(job, main())
+            if method != "offline":
+                run_async(job, main())
+            elif todo:
+                offline.translate(run, texts, todo, source, finder, glossary)
         except _Stop as e:
             if not run.done:
                 raise UserError(f"Dịch thất bại. {e}" + ("" if google else "\nCó thể tạm dùng Google miễn phí: Cài đặt > Cách dịch.")) from None
@@ -384,5 +376,8 @@ def translate(job: Job, cues: list[srt.Cue], cfg: dict, key: str, terms: list[tu
     result = {filled[i]: t for i, t in run.done.items()}
     merged = [srt.Cue(c.index, c.start, c.end, result.get(i, c.text)) for i, c in enumerate(cues)]
     kept = [i for i in filled if i not in result]
+    if method == "offline" and (lost := [cues[filled[i]].index for i, t in run.done.items() if any(v.casefold() not in " ".join(t.split()).casefold() for v in used[i].values())]):
+        lost.sort()
+        notes.append(f"Chưa áp dụng được bộ name ở câu {', '.join(map(str, lost[:20]))}{'…' if len(lost) > 20 else ''}. Hãy sửa tay các câu này.")
     # Lỗi đã được cứu bằng cách thử lại thì không cần báo.
     return {"cues": [c.dict() for c in merged], "partial": bool(kept), "notes": notes + (run.notes if kept else []), "untranslated": kept}

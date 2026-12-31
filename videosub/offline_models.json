@@ -1,0 +1,24 @@
+{
+  "zh": {
+    "name": "HachimiMT-60-QT",
+    "url": "https://huggingface.co/ngocdang83/HachimiMT-60-QT/resolve/82ec4ffda804adf4b4f7eaab63f1a34f4ec84a93/ct2-int8_float32/",
+    "files": {
+      "config.json": {"size": 234, "sha256": "93022870e65ce5864615f9bc688c8004a745d9cde30d2e991d2dd4513d6ade42"},
+      "shared_vocabulary.json": {"size": 448686, "sha256": "41a2857a36aec90c0d73e47d2e1bbab3d5f455060d04c456986bd71d0737f6c0"},
+      "source.spm": {"size": 644706, "sha256": "196559915380292c5618f2fbdc84ea904325606d915b695cb31b77dc9611bdf0"},
+      "target.spm": {"size": 603938, "sha256": "40841ad979a7cd8fcef57e968f2641da1e57436bf1e3c71b609c8afdf6a311bf"},
+      "model.bin": {"size": 58130959, "sha256": "122722a6e809c2711377fed50cd0813708f7bda5281877ce6692fb70729705e4"}
+    }
+  },
+  "en": {
+    "name": "opus-mt-en-vi",
+    "url": "https://huggingface.co/Younicorn/opus-mt-en-vi-CT2/resolve/97710114a9cc951a4ed18a709ced6a9b11217aee/int8_float16/",
+    "files": {
+      "config.json": {"size": 233, "sha256": "72901fbd8abd89fb5cf4a388f26fc681f5c4c58a1e1a88b30b879f107270e7ee"},
+      "shared_vocabulary.json": {"size": 988753, "sha256": "33b19841fdf4e381982c610258ca698072d7593435b86bd9051813e039d63fe8"},
+      "source.spm": {"size": 808612, "sha256": "fdd9ab486ca8ea060967105e30db7d8928729c78a67448711d2dd7c3153b37cd"},
+      "target.spm": {"size": 756198, "sha256": "fb8ad63c818f073c246952c91b2cb1f16aa30728bf51b5c179b8481bc0e20bb5"},
+      "model.bin": {"size": 72855051, "sha256": "802b569ba71e59825ecbf77ac44e7c5075be741a132ced9775d062a962382fea"}
+    }
+  }
+}

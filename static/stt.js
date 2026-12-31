@@ -91,7 +91,7 @@ const Stt = (() => {
     try { if (!(await parseSrt(text)).length) throw new Error("Nội dung không còn đúng định dạng .srt."); }
     catch (e) { return note("#stt-note", e.message, "error"); }
     $("#src-text").value = text; $("#src-info").textContent = `${name} (từ tab Nhận dạng)`; baseName = name;
-    if (lang() && $("#set-source_lang").value !== lang().translate) { $("#set-source_lang").value = lang().translate; }
+    if (lang() && $("#set-source_lang").value !== lang().translate) { $("#set-source_lang").value = lang().translate; showOffline(); }
     openTab("translate");
   };
   $("#stt-save").onclick = () => saveText(`${name}.${lang()?.translate || "goc"}.srt`, $("#stt-text").value);

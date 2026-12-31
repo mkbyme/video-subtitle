@@ -56,18 +56,56 @@ const FIELDS = ["method", "google_chunk_size", "google_concurrent_lines", "googl
 let defaultPrompt = "", defaultSuggest = "", settingsDirty = false;
 $("#view-settings").addEventListener("input", () => { settingsDirty = true; });
 $("#go-settings").onclick = () => openTab("settings");
+const OFFLINE = ["zh", "en"];
+let offlineModels = [];
+const isOffline = () => $("#set-method").value === "offline";
 function showMethod() {
-  const ai = $("#set-method").value === "llm";
-  $$(".only-ai").forEach((x) => (x.hidden = !ai)); $$(".only-google").forEach((x) => (x.hidden = ai));
+  const method = $("#set-method").value, off = method === "offline", from = $("#set-source_lang"), to = $("#set-target_lang");
+  $("#method-quick").value = method;
+  $$("[data-method]").forEach((x) => (x.hidden = !x.dataset.method.split(" ").includes(method)));
+  for (const o of from.options) o.hidden = o.disabled = off && !OFFLINE.includes(o.value);
+  to.disabled = off;
+  if (off && to.value !== "vi") { to.value = "vi"; fillMaps(); }
+  showOffline();
 }
-$("#set-method").addEventListener("change", showMethod);
+// Vừa chuyển sang AI Offline: ngôn ngữ đang chọn không dùng được thì đoán theo nội dung đã dán.
+function pickMethod(value) {
+  $("#set-method").value = value;
+  const from = $("#set-source_lang"), text = $("#src-text").value;
+  if (value === "offline" && !OFFLINE.includes(from.value)) from.value = !text.trim() || /[\u3400-\u9fff]/.test(text) ? "zh" : "en";
+  showMethod();
+}
+$("#set-method").addEventListener("change", (e) => pickMethod(e.target.value));
+$("#method-quick").onchange = (e) => { pickMethod(e.target.value); saveSettings().then(() => note("#translate-note", ""), (err) => note("#translate-note", err.message, "error")); };
+$("#set-source_lang").onchange = () => showOffline();
+
+const mb = (m) => `${Math.round(m.size / 1e6)} MB`;
+function showOffline() {
+  const m = offlineModels.find((x) => x.lang === $("#set-source_lang").value), busy = S.job["job-offline"] || S.job["job-offline-set"];
+  $("#offline-model").textContent = !m ? "AI Offline chỉ dịch được từ Trung (giản thể) hoặc Anh. Hãy chọn lại ngôn ngữ hoặc cách dịch."
+    : m.ready ? `Model ${m.name} đã có trên server.` : `Chưa có model ${m.name}. Server sẽ tải ${mb(m)}, chỉ một lần.`;
+  $("#offline-download").hidden = !m || m.ready; $("#offline-download").disabled = busy;
+  $("#offline-list").replaceChildren(...offlineModels.map((x) => el("div", { className: "row" },
+    el("span", { className: "grow", textContent: `${LANGS[x.lang]} → Việt: ${x.name}, ${mb(x)}` }),
+    x.ready ? el("span", { className: "muted", textContent: "Đã tải" }) : el("button", { textContent: "Tải model", disabled: busy, onclick: () => getOffline(x.lang, "#job-offline-set", "#settings-note") }))));
+}
+async function loadOffline() { offlineModels = (await api("GET", "/api/offline/models")).models; showOffline(); }
+async function getOffline(lang, box, message) {
+  note(message, "");
+  try {
+    const job = runJob(box, post("/api/offline/download", { lang }));
+    showOffline(); await job;
+  } catch (e) { note(message, e.message, "error"); }
+  await loadOffline().catch((e) => note(message, e.message, "error"));
+}
+$("#offline-download").onclick = () => getOffline($("#set-source_lang").value, "#job-offline", "#translate-note");
 function showSettings(s) {
   for (const f of FIELDS) $(`#set-${f}`).value = s[f] ?? "";
   settingsDirty = false; showMethod();
   $("#set-tts_workers").placeholder = `tự chọn (${s.tts_auto.workers})`; $("#set-tts_cores").placeholder = `tự chọn (${s.tts_auto.cores})`;
   $("#set-tts_cores").max = $("#set-tts_workers").max = s.cpus;
   $("#tts-plan").textContent = `Đang áp dụng: đọc ${s.tts_plan.workers} câu cùng lúc, tối đa ${s.tts_plan.cores}/${s.cpus} luồng CPU.`;
-  $("#ai-info").textContent = s.method === "llm" ? `Dịch bằng AI, model: ${s.model || "mặc định của server"} · ${s.translate_concurrency} lượt gọi cùng lúc.` : "Dịch bằng Google miễn phí.";
+  $("#ai-info").textContent = s.method === "offline" ? "Dịch ngay trên máy chạy app, không gửi phụ đề ra ngoài." : s.method === "llm" ? `Dịch bằng AI, model: ${s.model || "mặc định của server"} · ${s.translate_concurrency} lượt gọi cùng lúc.` : "Dịch bằng Google miễn phí.";
   defaultPrompt = s.default_prompt; defaultSuggest = s.default_suggest_prompt;
   $("#api-key").value = ""; $("#api-key").placeholder = s.has_key ? s.key_masked : "không bắt buộc với server local";
   $("#key-info").textContent = !s.has_key ? "Chưa có key" : s.key_source === "config" ? "Đang dùng key đã lưu. Nhập key mới để thay." : `Đang dùng key từ biến môi trường ${s.key_source}`;
@@ -124,7 +162,7 @@ action("#translate", "#translate-note", async () => {
   const text = $("#src-text").value;
   if (!text.trim()) throw new Error("Chưa có nội dung để dịch.");
   await saveSettings();
-  const r = await runJob("#job-translate", post("/api/translate", { text, map: mapRef(), use_cache: !$("#no-cache").checked }));
+  const r = await runJob("#job-translate", post("/api/translate", { text, map: mapRef(), use_cache: !$("#no-cache").checked })).finally(() => isOffline() && loadOffline().catch(() => {}));
   if (!r) return note("#translate-note", "Đã hủy. Phần đã dịch được giữ trong cache.");
   S.plain = r.plain !== null;
   outEdited = false;
@@ -420,7 +458,7 @@ function refresh() {
   const n = rows.filter((r) => r.pick.checked).length, busyRedo = S.job["job-redo"];
   $("#redo-picked").textContent = `Dịch lại câu đã chọn (${n})`;
   $("#redo-picked").disabled = !n || !S.source || busyRedo; $("#redo-all").disabled = !S.source || busyRedo;
-  $("#source-info").textContent = S.source ? "Dịch lại từ bản gốc bằng cấu hình AI ở tab Cài đặt. Tích vào câu để chỉ dịch lại câu đó." : "Cần phụ đề gốc để dịch lại. Mở file .srt gốc có cùng số câu.";
+  $("#source-info").textContent = S.source ? "Dịch lại từ bản gốc bằng cách dịch đang chọn ở tab Dịch. Tích vào câu để chỉ dịch lại câu đó." : "Cần phụ đề gốc để dịch lại. Mở file .srt gốc có cùng số câu.";
   $("#tts-export").disabled = !S.track || S.job["job-export"]; $("#to-mixer").disabled = !S.track; $("#save-cues").disabled = !S.cues.length;
   $("[name=track][value=tts]").disabled = !S.track; $("[name=track][value=mix]").disabled = !S.mix;
   const ready = S.media && S.track;
@@ -441,6 +479,7 @@ addEventListener("DOMContentLoaded", async function init() {
   try {
     await Stt.init().catch((e) => note("#stt-note", e.message, "error"));
     showSettings(await api("GET", "/api/settings"));
+    await loadOffline();
     await Names.reload();
     const s = await api("GET", "/api/state");
     const problems = [!s.models.v3turbo && "Model TTS v3 Turbo chưa tải. Chạy bash setup.sh, hoặc app sẽ tự tải khi mở tab TTS."].filter(Boolean);

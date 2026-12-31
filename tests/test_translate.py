@@ -215,7 +215,7 @@ def test_google_keeps_structure_and_never_gets_the_key(server):
     ("<i><b>a</b> c</i>", ("<i>", "<b>a</b> c", "</i>")), ("♪", ("", "♪", "")), ("<i></i>", ("<i></i>", "", "")),
 ])
 def test_split_format(line, parts):
-    assert translator._split_format(line) == parts
+    assert srt.split_format(line) == parts
 
 
 def test_google_chunk_size_and_concurrent_lines(server):

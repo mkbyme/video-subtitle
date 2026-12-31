@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import config, jobs, llm, media, mixer, model_check, names, srt, stt, timeline, translator, tts
+from . import config, jobs, llm, media, mixer, model_check, names, offline, srt, stt, timeline, translator, tts
 from .jobs import Job, UserError
 
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
@@ -101,7 +101,7 @@ def state() -> dict:
 
 
 class SettingsIn(BaseModel):
-    method: Literal["gtxFreeAPI", "llm"] | None = None  # None: giữ cách đang dùng
+    method: Literal["gtxFreeAPI", "llm", "offline"] | None = None  # None: giữ cách đang dùng
     base_url: str = Field(max_length=2000)
     model: str = Field(max_length=300)
     temperature: float = Field(ge=0, le=2)
@@ -222,6 +222,20 @@ def translate(body: TranslateIn) -> dict:
         return r
 
     return _started("translate", run)
+
+
+class OfflineIn(BaseModel):
+    lang: Literal["zh", "en"]
+
+
+@app.get("/api/offline/models")
+def offline_models() -> dict:
+    return {"models": offline.models()}
+
+
+@app.post("/api/offline/download")
+def offline_download(body: OfflineIn) -> dict:
+    return _started("offline", lambda job: offline.prepare(job, body.lang))
 
 
 # ── Name map ─────────────────────────────────────────────────────────────────

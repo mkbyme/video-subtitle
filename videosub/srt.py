@@ -57,6 +57,24 @@ def spoken(text: str) -> str:
     return re.sub(r"\s+", " ", _TAG.sub("", text).replace("♪", " ")).strip()
 
 
+_FORMAT = r"</?(?:i|b|u|s|font)\b[^<>]*>|\{\\[^{}]*\}"  # thẻ của phụ đề: <i>, <font …>, {\an8}
+_EDGE_FORMAT = re.compile(rf"((?:{_FORMAT}|\s)*)(.*?)((?:{_FORMAT}|\s)*)", re.S | re.I)
+INNER_TAG = re.compile(r"(</?(?:i|b|u|s|font)\b[^<>]*>)", re.I)
+
+
+def split_format(line: str) -> tuple[str, str, str]:
+    """(thẻ đầu dòng, phần cần dịch, thẻ cuối dòng). Thẻ mở/đóng cặp với thẻ nằm giữa dòng thì để lại trong phần cần dịch."""
+    head, body, tail = _EDGE_FORMAT.fullmatch(line).groups()
+    def surplus() -> int:
+        tags = INNER_TAG.findall(body)
+        return len(tags) - 2 * sum(t.startswith("</") for t in tags)
+    while surplus() > 0 and (m := re.match(r"\s*</[^<>]*>", tail)):
+        body, tail = body + m[0], tail[m.end():]
+    while surplus() < 0 and (m := re.search(r"<[^/<>][^<>]*>\s*$", head)):
+        body, head = m[0] + body, head[:m.start()]
+    return head, body, tail
+
+
 def from_plain(text: str) -> list[Cue]:
     """Bọc text thường thành SRT tạm để đưa qua CLI; index là số dòng gốc."""
     rows = [(i, s) for i, line in enumerate(text.splitlines()) if (s := line.strip())]
