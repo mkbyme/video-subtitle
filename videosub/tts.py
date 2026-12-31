@@ -106,9 +106,9 @@ def _key(tts, kind: str, voice: str, text: str, params: dict) -> str:
 def clip(job: Job, kind: str, voice: str, text: str, params: dict, *, preview: bool, force: bool = False) -> Path | None:
     """File WAV của một câu; None nếu câu không có gì để đọc. Render dùng lại clip đã nghe thử.
     Gọi được từ nhiều luồng cùng lúc."""
-    text = srt.spoken(text)
-    if not any(ch.isalnum() for ch in text):
+    if not srt.readable(text):
         return None
+    text = srt.spoken(text)
     with _use(kind, job) as tts:
         job.check()
         try:

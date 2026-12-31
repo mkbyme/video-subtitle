@@ -58,6 +58,10 @@ def spoken(text: str) -> str:
     return re.sub(r"\s+", " ", _TAG.sub("", text).replace("♪", " ")).strip()
 
 
+def readable(text: str) -> bool:
+    return any(ch.isalnum() for ch in spoken(text))
+
+
 _FORMAT = r"</?(?:i|b|u|s|font)\b[^<>]*>|\{\\[^{}]*\}"  # thẻ của phụ đề: <i>, <font …>, {\an8}
 _EDGE_FORMAT = re.compile(rf"((?:{_FORMAT}|\s)*)(.*?)((?:{_FORMAT}|\s)*)", re.S | re.I)
 INNER_TAG = re.compile(r"(</?(?:i|b|u|s|font)\b[^<>]*>)", re.I)

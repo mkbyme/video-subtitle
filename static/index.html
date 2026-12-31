@@ -119,6 +119,7 @@
         <label><input type="radio" name="track" value="orig" checked> Âm gốc</label>
         <label><input type="radio" name="track" value="tts" disabled> TTS</label>
         <label><input type="radio" name="track" value="mix" disabled> Mix</label>
+        <label><input type="radio" name="track" value="live" disabled> Live</label>
       </span>
       <label class="check"><input type="checkbox" id="show-sub" checked> Hiện phụ đề</label>
       <button id="fullscreen">Toàn màn hình</button>
@@ -194,13 +195,25 @@
   </section>
 
   <section class="card tab-mixer">
+    <h2>Lồng tiếng trong khi xem</h2>
+    <p class="muted">Đọc tới đâu nghe tới đó, không cần chờ tạo xong track. Tua tới đâu thì đọc từ đó trước. Giọng đọc và cách khớp thời gian lấy từ tab 3.</p>
+    <p id="live-need" class="notice"></p>
+    <div class="row"><button id="live" class="primary" disabled>Xem và lồng tiếng ngay</button><span id="live-status" class="muted"></span></div>
+    <div id="job-live" class="job" hidden></div>
+    <div id="live-note" class="notice" hidden></div>
+    <div id="job-separate" class="job" hidden></div>
+  </section>
+  <section class="card tab-mixer">
     <h2>Trộn âm nền và TTS</h2>
     <p id="mix-need" class="notice"></p>
+    <label class="check"><input type="checkbox" id="strip"> Bỏ thoại gốc, giữ nhạc và tiếng động</label>
+    <label class="field" id="strip-field" hidden>Mức giảm thoại (dB, 40 là bỏ hẳn) <span class="row tight"><input data-mix="strip_db" type="range" min="6" max="40" step="1" value="40" class="grow"><output></output></span></label>
     <label class="field">Giảm noise nền (dB) <span class="row tight"><input data-mix="denoise" type="range" min="0" max="40" step="1" value="10" class="grow"><output></output></span></label>
     <label class="field">Lọc tiếng ù, tần số dưới (Hz) <span class="row tight"><input data-mix="highpass" type="range" min="0" max="400" step="10" value="80" class="grow"><output></output></span></label>
     <label class="field">Âm lượng nền (dB) <span class="row tight"><input data-mix="background_db" type="range" min="-40" max="12" step="1" value="-3" class="grow"><output></output></span></label>
     <label class="field">Hạ nền khi có giọng đọc (dB) <span class="row tight"><input data-mix="duck_db" type="range" min="0" max="19" step="1" value="10" class="grow"><output></output></span></label>
     <label class="field">Âm lượng TTS (dB) <span class="row tight"><input data-mix="voice_db" type="range" min="-30" max="12" step="1" value="0" class="grow"><output></output></span></label>
+    <small class="muted">Khi lồng tiếng trực tiếp, các mức này đổi được ngay lúc đang nghe, trừ Giảm noise nền chỉ có trong bản nghe thử và bản xuất. Giọng đọc bị chìm thì hạ Âm lượng nền và tăng Âm lượng TTS.</small>
     <button id="mix-preview" class="primary">Nghe thử 30 giây từ vị trí đang xem</button>
     <h2>Xuất file</h2>
     <div class="row">
@@ -321,6 +334,7 @@
 </dialog>
 <script src="names.js"></script>
 <script src="app.js"></script>
+<script src="live.js"></script>
 <script src="stt.js"></script>
 </body>
 </html>

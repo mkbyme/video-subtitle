@@ -185,6 +185,22 @@ Bản dịch có câu quá dài thì đặt số ký tự tối đa mỗi câu (
 - TTS đọc từng đoạn riêng nên có thể ngắt giọng ở chỗ tách.
 - Sau khi tách, số câu không còn khớp bản gốc nên chưa dùng được **Dịch lại nhanh**. Bấm **Hoàn tác tách** để trở về bản trước khi tách.
 
+## Bỏ thoại gốc
+
+Ở tab Mixer, tích **Bỏ thoại gốc, giữ nhạc và tiếng động** để giọng nhân vật không chen vào giọng đọc. Kéo **Mức giảm thoại** xuống nếu muốn còn nghe nhỏ giọng gốc; 40 là bỏ hẳn. Áp dụng cho cả lồng tiếng trực tiếp, nghe thử và xuất file.
+
+- Dùng model Spleeter chạy ngay trên máy chạy app. Lần đầu tải khoảng 40 MB, giữ trong `.cache/separate`.
+- Đo trên Ryzen 7 5825U: khoảng 0,35 giây cho mỗi 9 giây video.
+- Model được huấn luyện với bài hát, nên có thể còn sót chút giọng, và lời bài hát trong phim cũng bị bỏ theo.
+
+## Lồng tiếng trong khi xem
+
+Có phụ đề tiếng Việt và video rồi thì không cần chờ tạo xong track: ở tab Mixer bấm **Xem và lồng tiếng ngay**. App đọc tới đâu nghe tới đó, tua tới đâu thì đọc từ đó trước. Xem nhanh hơn phần đã đọc thì video tự dừng rồi tự phát tiếp.
+
+- Âm lượng nền, hạ nền khi có giọng đọc, âm lượng TTS, lọc tiếng ù và bỏ thoại gốc đổi được ngay lúc đang nghe. Giọng đọc bị chìm thì hạ âm nền và tăng âm lượng TTS.
+- Giảm noise nền chỉ có trong bản nghe thử và bản xuất. Lồng tiếng trực tiếp chỉ chạy ở tốc độ 1x.
+- Đọc xong toàn bộ thì có luôn track TTS để xuất. Nếu đã tua, vài câu trong bản xuất có thể lệch nhẹ so với lúc nghe trực tiếp, vì bản xuất xếp câu lại từ đầu phim.
+
 ## Khớp giọng đọc với video
 
 | Chế độ | Khi câu đọc dài hơn khung thời gian |
@@ -202,7 +218,7 @@ File xuất ra nằm trong `output/`, không ghi đè file cũ.
 - Render đọc nhiều câu song song, mặc định dùng nửa số CPU và tối đa 4 core. Đổi ở tab Cài đặt, nơi cũng chỉnh được số lượt gọi AI cùng lúc. Ô để trống sẽ lấy biến môi trường `VIDEOSUB_TTS_CORES` và `VIDEOSUB_TTS_WORKERS` nếu có. Trên máy đo ở trên, 8 core không nhanh hơn 4 core đáng kể.
 - Model TTS chiếm khoảng 1,5–2 GB RAM.
 - WAV và FLAC dài đúng từng mẫu so với video. MP3 và M4A có thể dài hơn vài chục mili giây do bộ mã hóa.
-- Mixer giảm noise và hạ âm nền, không tách lời thoại khỏi nhạc. Giọng gốc vẫn nghe nhỏ phía sau.
+- **Bỏ thoại gốc** cần thêm khoảng 21 MB đĩa cho mỗi phút video trong `.cache/work`, và vài trăm MB RAM trong lúc xử lý.
 - Video định dạng trình duyệt không phát được (HEVC, MKV, AVI…) sẽ được tạo bản xem trước. File xuất vẫn dùng hình gốc, không nén lại.
 - Video lớn: dán đường dẫn file thay vì upload để khỏi tốn thêm dung lượng.
 - App dành cho một người dùng. Mặc định chỉ nhận truy cập từ chính máy này; muốn mở từ máy khác phải đặt `VIDEOSUB_PASSWORD`.

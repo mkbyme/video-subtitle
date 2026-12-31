@@ -12,12 +12,12 @@ bash install.sh                                # the README's curl one-liner: cl
 .venv/bin/pytest tests/test_core.py -k <name>  # single test
 ```
 
-- `videosub/`: `api.py` (FastAPI routes), `jobs.py` (background jobs, cancellable subprocesses and coroutines), `translator.py` (Google and LLM translation), `offline.py` (local CTranslate2 translation), `store.py` (pinned model downloads), `llm.py` (HTTP errors, chat call, connection test, name suggestions), `names.py`, `srt.py`, `stt.py`, `tts.py`, `timeline.py`, `media.py`, `mixer.py`, `config.py`.
+- `videosub/`: `api.py` (FastAPI routes), `jobs.py` (background jobs, cancellable subprocesses and coroutines), `translator.py` (Google and LLM translation), `offline.py` (local CTranslate2 translation), `store.py` (pinned model downloads), `llm.py` (HTTP errors, chat call, connection test, name suggestions), `names.py`, `srt.py`, `stt.py`, `tts.py`, `timeline.py`, `media.py`, `mixer.py`, `separate.py` (removes speech from the original audio), `live.py` (dubbing while watching), `config.py`.
 - `modules.txt` pins the upstream commits; `fetch-modules.sh` downloads them for both `setup.sh` and the `Dockerfile`.
 - The Docker image writes all data to `VIDEOSUB_DATA=/data`. `.github/workflows/docker.yml` tests it and pushes amd64 + arm64 to GHCR.
 - The image compiles its own FFmpeg with every decoder and demuxer but only the encoders and muxers the app writes: a new output format must be added to `Dockerfile` (configure names differ, e.g. `movtext`). It also leaves out `gradio`, `librosa` and `pytest`.
 - Without `VIDEOSUB_PASSWORD` only a localhost `Host` is accepted. With it, any host is, behind HTTP Basic.
-- `static/`: plain HTML/JS, no build step. `names.js` holds the shared helpers and the name manager; `stt.js` and `stt-worker.js` hold the speech recognition tab; `app.js` holds the rest.
+- `static/`: plain HTML/JS, no build step. `names.js` holds the shared helpers and the name manager; `stt.js` and `stt-worker.js` hold the speech recognition tab; `live.js` holds live dubbing; `app.js` holds the rest.
 - Long work returns `{"job": id}` and the UI polls `/api/jobs/{id}`. Raise `UserError` for messages meant for the user.
 - Media, tracks and file tokens live in memory only; subtitles are kept by the browser (localStorage).
 - `srt.split_long` (the Tách câu button) breaks the one-to-one match between source and translated cues. The UI therefore sets `S.source = null` and keeps the earlier pair in `S.unsplit` for undo and name suggestions; clear it with `dropUnsplit` whenever other subtitles are loaded.
@@ -35,7 +35,7 @@ A local Python web app, started with `bash run.sh` (checks venv, `ffmpeg` and mo
    - The API key is masked in the UI, may come from env or an untracked local config, and must never be logged or committed.
    - Name maps are `Key=Value` lines (`Jin=Lý`) in `name/<lang>/<domain>.txt` (e.g. `name/vi/lich_su.txt`), chosen from a dropdown, uploadable/editable, and saved back after AI translation for reuse.
 3. **TTS & Video Sync**: takes the translated `.srt`; voice list with refresh, voice preview from typed text or one cue, video with subtitle overlay, quick re-translate with another map. Exports audio **exactly as long as the source video**.
-4. **Mixer**: extracts the original audio, denoises/ducks it, mixes in the TTS track, exports audio or video.
+4. **Mixer**: extracts the original audio, optionally removes its speech, denoises/ducks it, mixes in the TTS track, exports audio or video. Also starts live dubbing.
 
 Preview audio goes in its own gitignored folder (`preview_cache/` and `.cache/` are already ignored), keyed by `hash(voice_id + text + params)`, with a clear button.
 
@@ -68,6 +68,14 @@ Pure Python with `httpx`; it replaced the `subtitle-translator` CLI in December 
 - English must be sent one sentence at a time (the model drops the rest). Do not set `no_repeat_ngram_size`: it corrupts Chinese names.
 - Bump `RULES` when sentence splitting or name handling changes, because it is part of the cache key. A model bump changes the key through its commit.
 - In the HTML, `data-method` lists the methods an element is shown for.
+
+## Speech removal and live dubbing (`separate.py`, `live.py`, `static/live.js`)
+
+- Spleeter 2-stem through `onnxruntime`, pinned in `separate_models.json`. Only numpy is used for the STFT, because the Docker image has no scipy or librosa. The Hugging Face repo of the ONNX export states no license; MIT is upstream Spleeter's.
+- `Stem` holds two sample-aligned 44.1 kHz WAVs (original, background) and processes independent chunks in any order. Extraction runs outside any job, so cancelling one user does not break another.
+- Live dubbing is the normal render job plus a `Live` session: `Picker` chooses the next cue from the playing position, `timeline.plan_ready` places finished cues incrementally. Fed from the start it must equal `timeline.plan`; a test checks this. A placed clip never moves within one `gen`; seeking outside the ready range starts a new `gen`.
+- `runJob` returns `null` only for a cancelled job, so every job must return a non-null result.
+- In the browser all sound is scheduled on one 44.1 kHz `AudioContext` that follows `video.currentTime`. `createMediaElementSource` can run only once per element, so the graph is kept and `plain` carries normal playback. Levels in `live.js` mirror `mixer.graph` except `denoise`.
 
 ## Integrating VieNeu-TTS (Python >= 3.10, uv)
 

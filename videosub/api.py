@@ -2,24 +2,26 @@
 from __future__ import annotations
 
 import base64
+import io
 import os
 import re
 import secrets
 import shutil
+import threading
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
 import soundfile as sf
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import config, jobs, llm, media, mixer, model_check, names, offline, srt, stt, timeline, translator, tts
+from . import config, jobs, live, llm, media, mixer, model_check, names, offline, separate, srt, stt, timeline, translator, tts
 from .jobs import Job, UserError
 
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
@@ -31,6 +33,8 @@ app = FastAPI(title="video-subtitle", docs_url=None, redoc_url=None, openapi_url
 _files: dict[str, Path] = {}      # token -> file được phép tải
 _media: dict[str, dict] = {}      # id -> {path, name, info}
 _tracks: dict[str, dict] = {}     # id -> {path, duration, media}
+_lives: dict[str, live.Live] = {}  # id của job -> phiên lồng tiếng, chỉ giữ phiên mới nhất
+_stem_lock = threading.Lock()
 
 
 def _authorized(header: str) -> bool:
@@ -483,39 +487,74 @@ class RenderIn(VoiceIn):
     max_speed: float = Field(1.5, ge=1, le=3)
 
 
-def _read_cues(job: Job, body: RenderIn, cues: list) -> list[Path | None]:
-    """Đọc song song, trả về clip theo thứ tự cue. Các câu trùng lời chỉ đọc một lần."""
-    groups: dict[str, list[int]] = {}
-    for i, c in enumerate(cues):
-        groups.setdefault(srt.spoken(c.text), []).append(i)
+def _read_cues(job: Job, body: RenderIn, cues: list, session: live.Live | None = None) -> list[Path | None]:
+    """Đọc song song, trả về clip theo thứ tự cue. Các câu trùng lời chỉ đọc một lần.
+    session: phiên đang xem, quyết định câu nào đọc trước và nhận từng clip ngay khi xong."""
+    picker = session.picker if session else live.Picker(cues)
     clips: list[Path | None] = [None] * len(cues)
     workers = tts.prepare(job, body.model)
-    t0, done = time.monotonic(), 0
+    t0, done, n, count = time.monotonic(), 0, 0, len(picker.groups)
     job.update(0, f"Đang đọc {len(cues)} câu…")
     pool = ThreadPoolExecutor(workers, thread_name_prefix="tts")
+    running = {}
     try:
-        todo = {pool.submit(tts.clip, job, body.model, body.voice, text, body.params(), preview=False): ids
-                for text, ids in groups.items()}
-        for n, f in enumerate(as_completed(todo), 1):
-            job.check()
-            ids = todo[f]
-            try:
-                path = f.result()
-            except (UserError, jobs.Cancelled):
-                raise
-            except Exception as e:
-                raise UserError(f"Lỗi khi đọc câu {cues[ids[0]].index}: {e}") from e
-            for i in ids:
-                clips[i] = path
-            done += len(ids)
-            eta = ""
-            if n >= max(3, workers):
-                left = (time.monotonic() - t0) / n * (len(todo) - n)
-                eta = f", còn khoảng {int(left // 60)}:{int(left % 60):02}"
-            job.update(0.95 * done / len(cues), f"Đã đọc {done}/{len(cues)} câu{eta}")
+        while True:
+            # Chỉ giao vừa đủ số luồng, để khi tua thì câu ở vị trí mới được đọc ngay.
+            while len(running) < workers and (text := picker.take()) is not None:
+                running[pool.submit(tts.clip, job, body.model, body.voice, text, body.params(), preview=False)] = picker.groups[text]
+            if not running:
+                return clips
+            for f in wait(running, return_when=FIRST_COMPLETED).done:
+                job.check()
+                ids = running.pop(f)
+                try:
+                    path = f.result()
+                except (UserError, jobs.Cancelled):
+                    raise
+                except Exception as e:
+                    raise UserError(f"Lỗi khi đọc câu {cues[ids[0]].index}: {e}") from e
+                for i in ids:
+                    clips[i] = path
+                if session:
+                    session.add(ids, path)
+                done += len(ids)
+                n += 1
+                eta = ""
+                if n >= max(3, workers):
+                    left = (time.monotonic() - t0) / n * (count - n)
+                    eta = f", còn khoảng {int(left // 60)}:{int(left % 60):02}"
+                job.update(0.95 * done / len(cues), f"Đã đọc {done}/{len(cues)} câu{eta}")
     finally:
         pool.shutdown(cancel_futures=True)  # câu đang đọc dở (vài giây) phải chạy nốt
-    return clips
+
+
+def _render(job: Job, body: RenderIn, cues: list, duration: float, session: live.Live | None = None) -> dict:
+    t0 = time.monotonic()
+    clips = _read_cues(job, body, cues, session)
+    sr, lengths = 48_000, []
+    for p in clips:
+        if p:
+            x, sr = timeline.load_clip(p)
+            lengths.append(len(x))
+        else:
+            lengths.append(0)
+    if not any(lengths):
+        raise UserError("Phụ đề không có câu nào để đọc.")
+    total = round(duration * sr)
+    placed = timeline.plan(cues, lengths, sr, total, body.mode, body.max_speed)
+
+    def progress(n: int) -> None:
+        job.check()
+        job.update(0.95 + 0.05 * n / len(placed), "Đang ghép vào timeline…")
+
+    track_id = uuid.uuid4().hex
+    path = config.WORK_DIR / f"{track_id}.wav"
+    timeline.write_track(path, placed, lambda i: timeline.load_clip(clips[i])[0], sr, total, progress)
+    _tracks[track_id] = {"path": path, "duration": total / sr, "media": body.media}
+    return {"track": track_id, "url": f"/api/file/{_token(path)}", "duration": total / sr,
+            "seconds": round(time.monotonic() - t0, 1),
+            "report": [{"cue": p.cue, "at": p.at / sr, "speed": p.speed, "shift": round(p.shift, 2),
+                        "cut": round(p.cut, 2), "flags": p.flags} for p in placed]}
 
 
 @app.post("/api/tts/render")
@@ -523,36 +562,92 @@ def tts_render(body: RenderIn) -> dict:
     cues = [c.cue() for c in body.cues]
     video = _get(_media, body.media, "Video") if body.media else None
     duration = video["info"]["duration"] if video else max(c.end for c in cues) / 1000 + 0.5
+    return _started("render", lambda job: _render(job, body, cues, duration))
+
+
+# ── Lồng tiếng trong khi xem ─────────────────────────────────────────────────
+
+class LiveIn(RenderIn):
+    media: str
+    position: float = Field(0, ge=0)
+
+
+class PositionIn(BaseModel):
+    position: float = Field(0, ge=0)
+
+
+@app.post("/api/live")
+def live_start(body: LiveIn) -> dict:
+    """Render như bình thường, nhưng nghe được từng câu ngay khi đọc xong. Chỉ giữ một phiên."""
+    duration = _get(_media, body.media, "Video")["info"]["duration"]
+    cues = [c.cue() for c in body.cues]
+    session = live.Live(cues, duration, body.mode, body.max_speed, body.position)
+    for old in _lives.values():
+        old.job.cancel()
+    _lives.clear()
+    session.job = jobs.start("live", lambda job: _render(job, body, cues, duration, session))
+    _lives[session.job.id] = session
+    return {"job": session.job.id}
+
+
+@app.get("/api/live/{job_id}")
+def live_state(job_id: str, gen: int = -1, after: int = 0) -> dict:
+    return _get(_lives, job_id, "Phiên lồng tiếng").state(gen, max(after, 0))
+
+
+@app.post("/api/live/{job_id}/seek")
+def live_seek(job_id: str, body: PositionIn) -> dict:
+    session = _get(_lives, job_id, "Phiên lồng tiếng")
+    session.seek(body.position)
+    return session.state(-1, 0)
+
+
+@app.get("/api/live/{job_id}/clip/{gen}/{n}")
+def live_clip(job_id: str, gen: int, n: int) -> Response:
+    if not (found := _get(_lives, job_id, "Phiên lồng tiếng").clip(gen, n)):
+        raise HTTPException(404, "Câu này đã được xếp lại.")
+    buf = io.BytesIO()
+    sf.write(buf, *found, format="WAV", subtype="PCM_16")
+    return Response(buf.getvalue(), media_type="audio/wav", headers={"Cache-Control": "no-store"})
+
+
+# ── Bỏ thoại gốc ─────────────────────────────────────────────────────────────
+
+def _stem(media_id: str) -> separate.Stem:
+    m = _get(_media, media_id, "Video")
+    with _stem_lock:
+        if "stem" not in m or not m["stem"].usable():
+            m["stem"] = separate.Stem(m["path"], m["info"])
+        return m["stem"]
+
+
+@app.post("/api/media/{media_id}/separate")
+def separate_start(media_id: str, body: PositionIn) -> dict:
+    """Bỏ thoại cả video, từ vị trí đang xem trước. Gọi lại khi đang chạy thì chỉ đổi vị trí."""
+    stem = _stem(media_id)
+    stem.position = body.position
 
     def run(job: Job) -> dict:
-        t0 = time.monotonic()
-        clips = _read_cues(job, body, cues)
-        sr, lengths = 48_000, []
-        for p in clips:
-            if p:
-                x, sr = timeline.load_clip(p)
-                lengths.append(len(x))
-            else:
-                lengths.append(0)
-        if not any(lengths):
-            raise UserError("Phụ đề không có câu nào để đọc.")
-        total = round(duration * sr)
-        placed = timeline.plan(cues, lengths, sr, total, body.mode, body.max_speed)
+        stem.ensure(job)
+        return stem.state()   # phải khác None: UI hiểu kết quả rỗng là đã hủy
 
-        def progress(n: int) -> None:
-            job.check()
-            job.update(0.95 + 0.05 * n / len(placed), "Đang ghép vào timeline…")
+    with _stem_lock:
+        if not stem.job or stem.job.status != "running" or stem.job.cancelled:
+            stem.job = jobs.start("separate", run)
+        return {"job": stem.job.id}
 
-        track_id = uuid.uuid4().hex
-        path = config.WORK_DIR / f"{track_id}.wav"
-        timeline.write_track(path, placed, lambda i: timeline.load_clip(clips[i])[0], sr, total, progress)
-        _tracks[track_id] = {"path": path, "duration": total / sr, "media": body.media}
-        return {"track": track_id, "url": f"/api/file/{_token(path)}", "duration": total / sr,
-                "seconds": round(time.monotonic() - t0, 1),
-                "report": [{"cue": p.cue, "at": p.at / sr, "speed": p.speed, "shift": round(p.shift, 2),
-                            "cut": round(p.cut, 2), "flags": p.flags} for p in placed]}
 
-    return _started("render", run)
+@app.get("/api/media/{media_id}/stem")
+def stem_state(media_id: str) -> dict:
+    return _get(_get(_media, media_id, "Video"), "stem", "Âm nền đã bỏ thoại").state()
+
+
+@app.get("/api/media/{media_id}/stem/{chunk}")
+def stem_chunk(media_id: str, chunk: int, strip_db: float = Query(mixer.STRIP_MAX, ge=0)) -> Response:
+    stem = _get(_get(_media, media_id, "Video"), "stem", "Âm nền đã bỏ thoại")
+    if not 0 <= chunk < stem.chunks or not stem.done[chunk]:
+        raise HTTPException(404, "Đoạn này chưa bỏ thoại xong.")
+    return Response(stem.chunk(chunk, mixer.keep_ratio(strip_db)), media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
 
 def _output(stem: str, ext: str) -> Path:
@@ -600,19 +695,28 @@ class MixIn(BaseModel):
     background_db: float = Field(-3, ge=-60, le=12)
     voice_db: float = Field(0, ge=-30, le=12)
     duck_db: float = Field(10, ge=0, le=19)
+    strip_voice: bool = False         # bỏ thoại gốc khỏi âm nền
+    strip_db: float = Field(mixer.STRIP_MAX, ge=6, le=mixer.STRIP_MAX)
     start: float = Field(0, ge=0)
     kind: Literal["audio", "video"] = "audio"
     format: Literal["wav", "flac", "mp3", "m4a"] = "wav"
     cues: list[CueIn] | None = None  # phụ đề mềm kèm theo video
 
     def options(self) -> dict:
-        return self.model_dump(include={"highpass", "denoise", "background_db", "voice_db", "duck_db"})
+        return self.model_dump(include={"highpass", "denoise", "background_db", "voice_db", "duck_db", "strip_db"})
 
     def sources(self) -> tuple[dict, dict]:
         video, track = _get(_media, self.media, "Video"), _get(_tracks, self.track, "Track TTS")
         if abs(track["duration"] - video["info"]["duration"]) > 0.05:
             raise UserError("Track TTS được tạo cho video khác. Hãy tạo lại track ở tab TTS với video này.")
         return video, track
+
+    def stem(self, job: Job, start: float = 0.0, length: float | None = None) -> separate.Stem | None:
+        if not self.strip_voice or not _media[self.media]["info"]["acodec"]:
+            return None
+        stem = _stem(self.media)
+        stem.ensure(job, start, length)
+        return stem
 
 
 @app.post("/api/mix/preview")
@@ -623,7 +727,8 @@ def mix_preview(body: MixIn) -> dict:
 
     def run(job: Job) -> dict:
         out = config.WORK_DIR / f"{uuid.uuid4().hex}.wav"
-        mixer.mix_audio(job, video["path"], video["info"], track["path"], body.options(), out, "wav", start, length)
+        mixer.mix_audio(job, video["path"], video["info"], track["path"], body.options(), out, "wav", start, length,
+                        body.stem(job, start, length))
         return {"url": f"/api/file/{_token(out)}", "start": start, "length": length}
 
     return _started("mix", run)
@@ -635,16 +740,17 @@ def mix_export(body: MixIn) -> dict:
     path, info, opts = video["path"], video["info"], body.options()
 
     def run(job: Job) -> dict:
+        stem = body.stem(job)
         if body.kind == "audio":
             return {"kind": "audio", **_export(job, f"{video['name']}.mix", body.format, lambda out: mixer.mix_audio(
-                job, path, info, track["path"], opts, out, body.format))}
+                job, path, info, track["path"], opts, out, body.format, stem=stem))}
         subs = None
         try:
             if body.cues:
                 subs = config.WORK_DIR / f"{uuid.uuid4().hex}.srt"
                 subs.write_text(srt.dump([c.cue() for c in body.cues]), encoding="utf-8")
             return {"kind": "video", **_export(job, f"{video['name']}.vi", mixer.video_ext(info), lambda out: mixer.mix_video(
-                job, path, info, track["path"], opts, out, subs))}
+                job, path, info, track["path"], opts, out, subs, stem))}
         finally:
             if subs:
                 subs.unlink(missing_ok=True)

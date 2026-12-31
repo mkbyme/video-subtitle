@@ -48,14 +48,14 @@ def _starts(cues: list[Cue], order: list[int], lengths: list[int], sr: int, tota
     return starts
 
 
-def plan(cues: list[Cue], lengths: list[int], sr: int, total: int, mode: str, max_speed: float = 1.5) -> list[Placement]:
-    """lengths[i] là số mẫu của clip i (0 = không đọc). Kết quả không chồng nhau, nằm trong [0, total]."""
+def plan(cues: list[Cue], lengths: list[int], sr: int, total: int, mode: str, max_speed: float = 1.5,
+         cursor: int = 0) -> list[Placement]:
+    """lengths[i] là số mẫu của clip i (0 = không đọc). Kết quả không chồng nhau, nằm trong [cursor, total]."""
     if mode not in MODES:
         raise ValueError(mode)
     order = sorted((i for i in range(len(cues)) if lengths[i] > 0), key=lambda i: cues[i].start)
     starts = _starts(cues, order, lengths, sr, total)
     out: list[Placement] = []
-    cursor = 0
     for n, i in enumerate(order):
         want, length = starts[n], lengths[i]
         at = max(want, cursor)
@@ -86,6 +86,38 @@ def plan(cues: list[Cue], lengths: list[int], sr: int, total: int, mode: str, ma
         out.append(p)
         cursor = at + p.length
     return out
+
+
+def plan_ready(cues: list[Cue], lengths: list[int | None], order: list[int], begin: int, cursor: int, sr: int, total: int,
+               mode: str, max_speed: float = 1.5) -> tuple[list[Placement], int]:
+    """Xếp tiếp các câu đã đọc liền nhau từ order[begin], dừng trước câu chưa đọc (length None).
+    Trả về (các câu xếp thêm, begin mới). Gọi dần tới hết cho cùng kết quả với plan()."""
+    spoken = []   # vị trí trong order của các câu có tiếng
+    pending = False
+    for n in range(begin, len(order)):
+        length = lengths[order[n]]
+        if length != 0:
+            spoken.append(n)
+        if length is None:
+            pending = True
+            break
+    if not pending:
+        picked, begin = spoken, len(order)
+    else:
+        # Nhóm câu cùng mốc chia khung theo độ dài của cả nhóm nên phải chờ đủ. Câu đầu nhóm vẫn đưa vào
+        # để câu trước nó biết phải dừng ở đâu; độ dài của nó không ảnh hưởng gì.
+        head = spoken[0]
+        for n in spoken:
+            if cues[order[n]].start - cues[order[head]].start >= SAME_START_MS:
+                head = n
+        picked, begin = [n for n in spoken if n <= head], head
+    ids = [order[n] for n in picked]
+    placed = plan([cues[i] for i in ids], [lengths[i] or 1 for i in ids], sr, total, mode, max_speed, cursor)
+    if pending:
+        placed.pop()
+    for p in placed:
+        p.cue = ids[p.cue]
+    return placed, begin
 
 
 def load_clip(path: Path) -> tuple[np.ndarray, int]:
@@ -122,6 +154,13 @@ def _fade(x: np.ndarray, sr: int, out_ms: int) -> np.ndarray:
     return x
 
 
+def shape(x: np.ndarray, sr: int, p: Placement) -> np.ndarray:
+    """Clip đã chỉnh tốc độ, cắt và làm mượt hai đầu theo cách xếp."""
+    if p.speed > 1.0:
+        x = stretch(x, sr, p.speed)
+    return np.clip(_fade(x[:p.length], sr, 30 if p.cut else 5), -0.98, 0.98)
+
+
 def write_track(path: Path, placements: list[Placement], load: Callable[[int], np.ndarray], sr: int, total: int,
                 progress: Callable[[int], None] = lambda n: None) -> None:
     """Ghi tuần tự, không giữ cả track trong RAM. File có đúng `total` mẫu."""
@@ -140,11 +179,8 @@ def write_track(path: Path, placements: list[Placement], load: Callable[[int], n
             if not p.length:
                 continue
             silence(p.at)
-            x = load(p.cue)
-            if p.speed > 1.0:
-                x = stretch(x, sr, p.speed)
-            x = _fade(x[:p.length], sr, 30 if p.cut else 5)
-            f.write(np.clip(x, -0.98, 0.98))
+            x = shape(load(p.cue), sr, p)
+            f.write(x)
             pos += len(x)
         silence(total)
         assert pos == total, (pos, total)

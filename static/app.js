@@ -46,7 +46,7 @@ function openTab(tab) {
   if ($("#view-media").hidden) video.pause();
   // Rời tab Cài đặt là lưu, để tab khác luôn chạy với giá trị đang hiển thị.
   if (tab !== "settings" && settingsDirty) saveSettings().then(() => note("#banner", ""), (e) => note("#banner", `Chưa lưu được cài đặt. ${e.message}`, "error"));
-  if (tab === "tts" && !S.voices) loadVoices();
+  if ((tab === "tts" || tab === "mixer") && !S.voices) loadVoices();
   if (tab === "tts" || tab === "mixer") showSttVideo();
 }
 $$("nav button").forEach((b) => (b.onclick = () => openTab(b.dataset.tab)));
@@ -334,7 +334,7 @@ const trackName = () => $("[name=track]:checked").value;
 const trackOf = (name) => (name === "tts" ? S.track : name === "mix" ? S.mix : null);
 // Track TTS/mix phát bằng thẻ audio riêng, bám theo đồng hồ của video.
 function syncAudio(jump) {
-  if (!S.media) return;
+  if (!S.media || trackName() === "live") return; // live.js tự lo phần tiếng
   const t = trackOf(trackName());
   video.muted = !!t;
   if (!t) return alt.pause();
@@ -349,6 +349,8 @@ function selectTrack(name) {
   const t = trackOf(name);
   $(`[name=track][value=${name}]`).checked = true;
   alt.pause();
+  if (name === "live") video.muted = false;
+  Live.use(name === "live");
   if (t && !alt.src.endsWith(t.url)) alt.src = t.url;
   alt.toggleAttribute("controls", !S.media && !!t);
   syncAudio(true);
@@ -361,6 +363,7 @@ setInterval(() => { if (!video.paused) syncAudio(false); }, 500);
 
 function useMedia(m) {
   if (!m) return;
+  Live.stop();
   S.media = m; S.track = null; S.mix = null; $("#report").replaceChildren();
   alt.removeAttribute("src"); alt.load(); video.src = m.url; selectTrack("orig");
   if (baseName === "phu_de") baseName = m.name.replace(/\.\w+$/, "");
@@ -442,20 +445,24 @@ const FIT = {
   auto: "Mỗi câu tự nhanh vừa đủ để nằm trong khung thời gian của nó, tối đa 3x.",
 };
 $("#fit-mode").onchange = () => { const m = $("#fit-mode").value; $("#fit-help").textContent = FIT[m]; $("#speed-field").hidden = !m.startsWith("speed"); S.rev++; refresh(); };
-action("#render", "#render-note", async () => {
-  await applyOutput();
-  if (!S.cues.length) throw new Error("Chưa có phụ đề.");
-  if (!$("#voice").value) throw new Error("Chưa có voice. Bấm Làm mới.");
-  const rev = S.rev, media = S.media;
-  const r = await runJob("#job-render", post("/api/tts/render", { ...voiceBody(), cues: S.cues, media: media?.id ?? null, mode: $("#fit-mode").value, max_speed: $("#max-speed").valueAsNumber }));
-  if (!r) return note("#render-note", "Đã hủy. Các câu đã đọc được giữ lại cho lần sau.");
-  if (S.media !== media) throw new Error("Video đã đổi trong lúc tạo track, hãy tạo lại.");
+const renderBody = () => ({ ...voiceBody(), cues: S.cues, media: S.media?.id ?? null, mode: $("#fit-mode").value, max_speed: $("#max-speed").valueAsNumber });
+function showTrack(r, rev, media) {
   S.track = r; S.mix = null; S.renderedRev = rev;
   const bad = r.report.filter((p) => p.flags.length);
   note("#render-note", `Track dài ${r.duration.toFixed(3)} giây${media ? ", đúng bằng video" : ""}. ${bad.length ? `${bad.length} câu nên nghe lại:` : "Mọi câu đều vừa khung."}`);
   const say = (p) => [p.flags.includes("outside") && "nằm sau khi video kết thúc, không được đọc", p.speed > 1.3 && `nhanh ${p.speed.toFixed(2)}x`, p.shift > 0.05 && `lùi ${p.shift}s`, p.flags.includes("cut") && `cắt ${p.cut}s`].filter(Boolean).join(", ");
   $("#report").replaceChildren(...bad.map((p) => el("button", { textContent: `Câu ${S.cues[p.cue]?.index}: ${say(p)}`, onclick: () => seek(p.at) })));
-  refresh(); selectTrack("tts");
+  refresh();
+}
+action("#render", "#render-note", async () => {
+  await applyOutput();
+  if (!S.cues.length) throw new Error("Chưa có phụ đề.");
+  if (!$("#voice").value) throw new Error("Chưa có voice. Bấm Làm mới.");
+  const rev = S.rev, media = S.media;
+  const r = await runJob("#job-render", post("/api/tts/render", renderBody()));
+  if (!r) return note("#render-note", "Đã hủy. Các câu đã đọc được giữ lại cho lần sau.");
+  if (S.media !== media) throw new Error("Video đã đổi trong lúc tạo track, hãy tạo lại.");
+  showTrack(r, rev, media); selectTrack("tts");
 });
 const doneNote = (box, r) => { const b = $(box); note(b, `Đã xuất: ${r.path}\n`); b.append(el("a", { href: `${r.url}?download=1`, textContent: `Tải ${r.name}` })); };
 action("#tts-export", "#export-note", async () => {
@@ -465,7 +472,7 @@ action("#tts-export", "#export-note", async () => {
 $("#to-mixer").onclick = () => openTab("mixer");
 
 // ── Mixer ──
-const mixBody = (extra) => ({ track: S.track.track, media: S.media.id, ...Object.fromEntries($$("[data-mix]").map((i) => [i.dataset.mix, i.valueAsNumber])), ...extra });
+const mixBody = (extra) => ({ track: S.track.track, media: S.media.id, ...Object.fromEntries($$("[data-mix]").map((i) => [i.dataset.mix, i.valueAsNumber])), strip_voice: $("#strip").checked, ...extra });
 action("#mix-preview", "#mix-note", async () => {
   const track = S.track;
   const r = await runJob("#job-mix", post("/api/mix/preview", mixBody({ start: video.currentTime })));
@@ -496,8 +503,16 @@ function refresh() {
   $("[name=track][value=tts]").disabled = !S.track; $("[name=track][value=mix]").disabled = !S.mix;
   const ready = S.media && S.track;
   for (const id of ["mix-preview", "mix-audio", "mix-video"]) $("#" + id).disabled = !ready || S.job["job-mix"];
+  const live = Live.session, busyLive = S.job["job-live"];
+  $("#strip").disabled = !!S.media && !S.media.info.acodec;
+  $("[name=track][value=live]").disabled = !live;
+  $("#live").textContent = live ? "Dừng lồng tiếng" : busyLive ? "Đang dừng…" : "Xem và lồng tiếng ngay";
+  $("#live").disabled = !live && (!S.media || !S.cues.length || !$("#voice").value || busyLive || S.job["job-render"]);
+  if (!S.job["job-render"]) $("#render").disabled = !!busyLive;
+  note("#live-need", live ? (live.rev !== S.rev ? "Phụ đề hoặc giọng đọc đã đổi. Dừng rồi bấm xem lại để nghe bản mới, câu không đổi sẽ không phải đọc lại." : "")
+    : !S.media ? "Hãy chọn video." : !S.cues.length ? "Chưa có phụ đề tiếng Việt." : !$("#voice").value ? (S.job["job-voice"] ? "Đang nạp danh sách giọng đọc…" : "Chưa có giọng đọc. Chọn ở tab 3.") : S.job["job-render"] ? "Đang tạo track ở tab 3." : "", live ? "warn" : "");
   const stale = S.track && S.renderedRev !== S.rev;
-  note("#mix-need", !S.media ? "Hãy chọn video." : !S.track ? "Hãy tạo track TTS ở tab 3 trước." : stale ? "Phụ đề hoặc giọng đọc đã đổi sau khi tạo track. Tạo lại track ở tab 3 để cập nhật." : S.media.info.acodec ? "" : "Video không có tiếng, bản mix chỉ gồm giọng TTS.", stale ? "warn" : "");
+  note("#mix-need", !S.media ? "Hãy chọn video." : !S.track ? "Hãy tạo track TTS ở tab 3, hoặc bấm Xem và lồng tiếng ngay." : stale ? "Phụ đề hoặc giọng đọc đã đổi sau khi tạo track. Tạo lại track ở tab 3 để cập nhật." : S.media.info.acodec ? "" : "Video không có tiếng, bản mix chỉ gồm giọng TTS.", stale ? "warn" : "");
   $("#render").textContent = stale ? "Tạo lại track TTS (phụ đề hoặc giọng đã đổi)" : "Tạo track TTS";
 }
 $$("input[type=range]").forEach((i) => { const show = () => (i.nextElementSibling.textContent = i.value); i.addEventListener("input", show); show(); });
