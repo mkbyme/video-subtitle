@@ -201,6 +201,78 @@ def test_cancel_interrupts_waiting_request(server, which):
     assert job.status == "cancelled" and time.monotonic() - t < 1
 
 
+# ── Biên tập lại ──
+def refine(server, source, draft, cfg=None, terms=(), **kw):
+    return translator.refine(jobs.Job("r"), source, draft, cfg or {**server.cfg, "method": "gtxFreeAPI"}, KEY, list(terms), **kw)
+
+
+def drafts(cues):
+    return [srt.Cue(c.index, c.start, c.end, c.text and f"nháp {c.index}") for c in cues]
+
+
+def test_refine_sends_source_draft_names_and_context(server):
+    cues = [srt.Cue(1, 0, 900, "Jin 来了"), *lines(40)[1:]]
+    cfg = {**server.cfg, "method": "gtxFreeAPI", "refine_prompt": "Prompt của tôi", "batch_size": 20}
+    server.ai = lambda body: fake_ai(body).replace("nháp 1[", "Lý[")
+    r = refine(server, cues, drafts(cues), cfg, [("Jin", "Lý"), ("张", "Trương")])
+    assert texts(r) == ["vi:Lý", *(f"vi:nháp {i}" for i in range(2, 41))] and not r["partial"]
+    assert [(c["start"], c["end"]) for c in r["cues"]] == [(c.start, c.end) for c in cues]
+    system, user = (m["content"] for m in server.requests[0][2]["messages"])
+    assert system == "Prompt của tôi" and "Jin = Lý" in user and "张" not in user and "00:00" not in user
+    assert "[SOURCE_1]Jin 来了[/SOURCE_1]\n[TRANSLATE_1]nháp 1[/TRANSLATE_1]" in user
+    assert "第30句\n=> nháp 30\n[/CONTEXT]" in user and "第31句" not in user
+    # Chạy lại lấy từ cache; đổi prompt hoặc bản nháp thì gọi lại.
+    n = len(server.requests)
+    refine(server, cues, drafts(cues), cfg, [("Jin", "Lý")])
+    assert len(server.requests) == n
+    refine(server, cues[1:3], drafts(cues[1:3]), {**cfg, "refine_prompt": "Khác"})
+    refine(server, cues[1:2], [srt.Cue(2, 0, 1, "nháp khác")], cfg)
+    assert len(server.requests) == n + 2
+
+
+def test_refine_failed_cue_keeps_draft_and_skips_empty(server):
+    server.ai = lambda body: re.sub(r"\[TRANSLATE_\d+\]vi:nháp 3\[/TRANSLATE_\d+\]", "", fake_ai(body))
+    cues = [*lines(4), srt.Cue(5, 9000, 9900, "")]
+    draft = drafts(cues)
+    draft[1].text = ""  # người dùng cố ý xóa
+    r = refine(server, cues, draft)
+    assert texts(r) == ["vi:nháp 1", "", "nháp 3", "vi:nháp 4", ""] and r["partial"] and r["untranslated"] == [2]
+
+
+def test_refine_never_loses_a_correct_name(server):
+    cue = [srt.Cue(1, 0, 1, "Jin 来了")]
+    server.ai = lambda body: "[TRANSLATE_1]Kim đến[/TRANSLATE_1]"
+    assert texts(refine(server, cue, [srt.Cue(1, 0, 1, "Lý tới")], terms=[("Jin", "Lý")])) == ["Lý tới"]
+    assert len(server.requests) == 2 and "MUST" in server.requests[1][2]["messages"][1]["content"]
+    assert texts(refine(server, cue, [srt.Cue(1, 0, 1, "Kim tới")], terms=[("Jin", "Lý")])) == ["Kim đến"]
+
+
+def test_refine_errors(server):
+    with pytest.raises(UserError, match="cần AI"):
+        refine(server, lines(1), drafts(lines(1)), server.gcfg)
+    server.status = 401
+    with pytest.raises(UserError, match="Biên tập thất bại") as e:
+        refine(server, lines(1), drafts(lines(1)))
+    assert "Google" not in str(e.value) and KEY not in str(e.value)
+
+
+def test_refine_api(server):
+    from videosub.api import app
+    c = TestClient(app, base_url="http://127.0.0.1:11080")
+    config.save_settings({"base_url": server.cfg["base_url"], "model": "fake", "method": "gtxFreeAPI"})
+
+    def call(body):
+        job = c.post("/api/refine", json=body).json()["job"]
+        while (j := c.get(f"/api/jobs/{job}").json())["status"] == "running":
+            time.sleep(0.02)
+        return j["result"]
+    cues = [x.dict() for x in lines(2)]
+    assert [x["text"] for x in call({"source": cues, "cues": cues})["cues"]] == ["vi:第1句", "vi:第2句"]
+    assert call({"source_text": "a\n\nb", "text": "x\n\ny"})["plain"] == "vi:x\n\nvi:y"
+    r = c.post("/api/refine", json={"source": cues[:1], "cues": cues})
+    assert r.status_code >= 400 and "không đối chiếu được" in r.text
+
+
 # ── Google ──
 def test_google_keeps_structure_and_never_gets_the_key(server):
     r = run([*srt.parse(SRT), srt.Cue(10, 7000, 8000, "<i>a < b & c\nd <b>e</b></i>")], server.gcfg)
@@ -276,6 +348,8 @@ def test_settings_api_round_trip_and_empty_prompt_resets():
     assert (s["method"], s["google_chunk_size"], s["google_concurrent_lines"], s["google_delay_ms"], s["suggest_prompt"]) == ("gtxFreeAPI", 900, 100, 200, "Tìm tên")
     s = {k: v for k, v in s.items() if k in config.DEFAULTS}
     assert c.put("/api/settings", json={**s, "suggest_prompt": " "}).json()["suggest_prompt"] == config.DEFAULT_SUGGEST_PROMPT
+    assert c.put("/api/settings", json={**s, "refine_prompt": "Sửa"}).json()["refine_prompt"] == "Sửa"
+    assert c.put("/api/settings", json={**s, "refine_prompt": " "}).json()["refine_prompt"] == config.DEFAULT_REFINE_PROMPT
     assert c.put("/api/settings", json={**s, "google_chunk_size": 1}).status_code == 422
 
 

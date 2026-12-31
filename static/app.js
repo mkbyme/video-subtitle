@@ -1,5 +1,5 @@
 "use strict";
-const S = { source: null, cues: [], unsplit: null, plain: null, media: null, track: null, mix: null, job: {}, voices: false, rev: 0, renderedRev: -1 };
+const S = { source: null, cues: [], unsplit: null, unrefined: null, plain: null, media: null, track: null, mix: null, job: {}, voices: false, rev: 0, renderedRev: -1 };
 const LANGS = { auto: "Tự nhận", zh: "Trung (giản thể)", "zh-hant": "Trung (phồn thể)", en: "Anh", ja: "Nhật", ko: "Hàn", th: "Thái", fr: "Pháp", de: "Đức", es: "Tây Ban Nha", ru: "Nga", vi: "Việt" };
 const video = $("#video"), alt = $("#alt");
 const clock = (ms) => { const s = ms / 1000; return `${s >= 3600 ? Math.floor(s / 3600) + ":" : ""}${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${(s % 60).toFixed(1).padStart(4, "0")}`; };
@@ -52,8 +52,8 @@ function openTab(tab) {
 $$("nav button").forEach((b) => (b.onclick = () => openTab(b.dataset.tab)));
 
 // ── Cấu hình dịch ──
-const FIELDS = ["method", "google_chunk_size", "google_concurrent_lines", "google_delay_ms", "suggest_prompt", "base_url", "model", "temperature", "timeout", "batch_size", "translate_concurrency", "tts_workers", "tts_cores", "system_prompt", "source_lang", "target_lang"];
-let defaultPrompt = "", defaultSuggest = "", settingsDirty = false;
+const FIELDS = ["method", "google_chunk_size", "google_concurrent_lines", "google_delay_ms", "refine_prompt", "suggest_prompt", "base_url", "model", "temperature", "timeout", "batch_size", "translate_concurrency", "tts_workers", "tts_cores", "system_prompt", "source_lang", "target_lang"];
+let defaults = {}, settingsDirty = false;
 $("#view-settings").addEventListener("input", () => { settingsDirty = true; });
 $("#go-settings").onclick = () => openTab("settings");
 const OFFLINE = ["zh", "en"];
@@ -106,7 +106,7 @@ function showSettings(s) {
   $("#set-tts_cores").max = $("#set-tts_workers").max = s.cpus;
   $("#tts-plan").textContent = `Đang áp dụng: đọc ${s.tts_plan.workers} câu cùng lúc, tối đa ${s.tts_plan.cores}/${s.cpus} luồng CPU.`;
   $("#ai-info").textContent = s.method === "offline" ? "Dịch ngay trên máy chạy app, không gửi phụ đề ra ngoài." : s.method === "llm" ? `Dịch bằng AI, model: ${s.model || "mặc định của server"} · ${s.translate_concurrency} lượt gọi cùng lúc.` : "Dịch bằng Google miễn phí.";
-  defaultPrompt = s.default_prompt; defaultSuggest = s.default_suggest_prompt;
+  defaults = { system_prompt: s.default_prompt, refine_prompt: s.default_refine_prompt, suggest_prompt: s.default_suggest_prompt };
   $("#api-key").value = ""; $("#api-key").placeholder = s.has_key ? s.key_masked : "không bắt buộc với server local";
   $("#key-info").textContent = !s.has_key ? "Chưa có key" : s.key_source === "config" ? "Đang dùng key đã lưu. Nhập key mới để thay." : `Đang dùng key từ biến môi trường ${s.key_source}`;
   $("#clear-key").disabled = s.key_source !== "config";
@@ -125,9 +125,8 @@ action("#test-llm", "#llm-note", async () => {
   const r = await api("POST", "/api/llm/test");
   note("#llm-note", `Kết nối được (${r.ms} ms). Model trả lời: ${r.reply || "(trống)"}`);
 });
-$("#reset-prompt").onclick = () => { $("#set-system_prompt").value = defaultPrompt; note("#llm-note", "Đã đưa prompt về mặc định. Bấm Lưu cài đặt để giữ."); settingsDirty = true; };
-
-$("#reset-suggest").onclick = () => { $("#set-suggest_prompt").value = defaultSuggest; note("#llm-note", "Đã đưa prompt gợi ý name về mặc định. Bấm Lưu cài đặt để giữ."); settingsDirty = true; };
+for (const [button, field, name] of [["reset-prompt", "system_prompt", "dịch"], ["reset-refine", "refine_prompt", "biên tập"], ["reset-suggest", "suggest_prompt", "gợi ý name"]])
+  $(`#${button}`).onclick = () => { $(`#set-${field}`).value = defaults[field]; note("#prompt-note", `Đã đưa prompt ${name} về mặc định. Bấm Lưu cài đặt để giữ.`); settingsDirty = true; };
 
 // ── Bộ name ──
 const mapValue = () => $(".map-select").value;
@@ -168,8 +167,9 @@ action("#translate", "#translate-note", async () => {
   outEdited = false;
   // Text thường chỉ có mốc thời gian giả, không đưa sang tab TTS.
   S.plainPairs = S.plain ? r.source.map((c, i) => [c.text, r.cues[i].text]) : null;
+  S.plainSource = S.plain ? text : null;
   S.source = S.plain ? null : r.source;
-  dropUnsplit();
+  dropUnsplit(); dropUnrefined();
   setCues(S.plain ? [] : r.cues);
   $("#out-text").value = S.plain ? r.plain : await dumpSrt(r.cues);
   translateNote("#translate-note", r);
@@ -182,6 +182,7 @@ async function applyOutput() {
   const cues = await parseSrt($("#out-text").value);
   if (!cues.length) throw new Error("Bản dịch không phải định dạng .srt hợp lệ.");
   if (S.source && S.source.length !== cues.length) S.source = null;
+  if (S.unrefined && !S.unsplit && S.unrefined.cues.length !== cues.length) dropUnrefined();
   // Khác mốc đầu hoặc cuối nghĩa là đã dán phụ đề khác vào, bản trước khi tách không còn liên quan.
   if (S.unsplit && (S.unsplit.cues[0].start !== cues[0].start || S.unsplit.cues.at(-1).end !== cues.at(-1).end)) dropUnsplit();
   if (S.unsplit) S.unsplit.edited = true;
@@ -227,6 +228,36 @@ action("#unsplit", "#split-note", async () => {
   dropUnsplit(); outEdited = false; S.source = source;
   setCues(cues); $("#out-text").value = await dumpSrt(cues);
   note("#split-note", "Đã trở về bản trước khi tách.");
+});
+// AI sửa lại bản dịch. Bản trước đó nằm trong S.unrefined để hoàn tác; result dùng để biết người dùng đã sửa tay chưa.
+function dropUnrefined() { S.unrefined = null; note("#refine-note", ""); }
+const outState = () => (S.plain ? $("#out-text").value : JSON.stringify(S.cues.map((c) => [c.start, c.end, c.text])));
+action("#refine", "#refine-note", async () => {
+  if (S.unsplit) throw new Error("Phụ đề đã tách câu nên không còn khớp với bản gốc. Hãy bấm Hoàn tác tách, biên tập xong rồi tách lại.");
+  await applyOutput();
+  if (!S.plain) await ensureSource();
+  await saveSettings();
+  const plain = S.plain, source = S.source, cues = S.cues, text = $("#out-text").value, before = outState();
+  const body = plain ? { source_text: S.plainSource, text } : { source, cues };
+  const r = await runJob("#job-refine", post("/api/refine", { ...body, map: mapRef(), use_cache: !$("#no-cache").checked }));
+  if (!r) return note("#refine-note", "Đã hủy, bản dịch chưa thay đổi. Phần đã biên tập được giữ trong cache, bấm lại để làm tiếp.");
+  if (S.plain !== plain || S.source !== source || S.cues !== cues || (!plain && outEdited) || outState() !== before) throw new Error("Bản dịch vừa thay đổi trong lúc biên tập, nên bỏ kết quả này. Hãy bấm lại.");
+  const changed = r.cues.filter((c, i) => c.text !== (plain ? S.plainPairs[i]?.[1] : cues[i].text)).length;
+  const old = { cues, text, pairs: S.plainPairs };
+  if (plain) { S.plainPairs = S.plainPairs.map(([a], i) => [a, r.cues[i].text]); $("#out-text").value = r.plain; outEdited = false; }
+  else { setCues(r.cues); $("#out-text").value = await dumpSrt(r.cues); }
+  S.unrefined = { ...old, result: outState() };
+  const at = r.untranslated.slice(0, 20).map((i) => r.cues[i].index).join(", ");
+  note("#refine-note", [`Đã biên tập xong, sửa ${changed}/${r.cues.length} câu. Mốc thời gian giữ nguyên.`,
+    r.partial && `Câu ${at}${r.untranslated.length > 20 ? "…" : ""} giữ bản dịch cũ vì AI không trả lời được. Để làm tiếp phần thiếu, bấm Hoàn tác biên tập rồi biên tập lại.`, ...r.notes].filter(Boolean).join("\n"), r.partial ? "warn" : "");
+});
+action("#unrefine", "#refine-note", async () => {
+  const { cues, text, pairs, result } = S.unrefined;
+  if (((!S.plain && outEdited) || outState() !== result) && !confirm("Bạn đã sửa bản dịch sau khi biên tập. Hoàn tác sẽ bỏ các chỗ sửa đó. Tiếp tục?")) return;
+  dropUnrefined(); outEdited = false;
+  if (S.plain) { S.plainPairs = pairs; $("#out-text").value = text; }
+  else { setCues(cues); $("#out-text").value = await dumpSrt(cues); }
+  note("#refine-note", "Đã trở về bản trước khi biên tập.");
 });
 action("#suggest", "#suggest-note", async () => {
   note("#suggest-note", "");
@@ -277,7 +308,7 @@ async function openSrt(input) {
 $("#cue-file").onchange = async (e) => {
   try {
     const f = await openSrt(e.target); if (!f) return;
-    baseName = f.name.replace(/(\.vi)?\.srt$/i, ""); S.plain = false; S.plainPairs = null; outEdited = false; dropUnsplit();
+    baseName = f.name.replace(/(\.vi)?\.srt$/i, ""); S.plain = false; S.plainPairs = S.plainSource = null; outEdited = false; dropUnsplit(); dropUnrefined();
     if (S.source?.length !== f.cues.length || S.source.some((c, i) => c.start !== f.cues[i].start)) S.source = null;
     setCues(f.cues); $("#out-text").value = await dumpSrt(f.cues); refresh();
   } catch (err) { note("#render-note", err.message, "error"); }
@@ -286,7 +317,7 @@ $("#source-file").onchange = async (e) => {
   try {
     const f = await openSrt(e.target); if (!f) return;
     if (S.cues.length && f.cues.length !== S.cues.length) throw new Error(`Bản gốc có ${f.cues.length} câu, bản dịch có ${S.cues.length} câu nên không ghép được.`);
-    S.source = f.cues; dropUnsplit(); setCues(S.cues.length ? S.cues : f.cues.map((c) => ({ ...c }))); note("#redo-note", `Đã nạp bản gốc ${f.name}.`);
+    S.source = f.cues; dropUnsplit(); dropUnrefined(); setCues(S.cues.length ? S.cues : f.cues.map((c) => ({ ...c }))); note("#redo-note", `Đã nạp bản gốc ${f.name}.`);
   } catch (err) { note("#redo-note", err.message, "error"); }
 };
 $("#save-cues").onclick = async () => saveText(`${baseName}.vi.srt`, await dumpSrt(S.cues));
@@ -495,6 +526,7 @@ function refresh() {
   const out = $("#out-text").value.trim() !== "" || S.cues.length > 0;
   $("#to-tts").disabled = $("#save-out").disabled = !out; $("#suggest").disabled = !out || S.job["job-suggest"];
   $("#split").disabled = !out; $("#unsplit").hidden = !S.unsplit;
+  $("#refine").disabled = !out || S.job["job-refine"]; $("#unrefine").hidden = !S.unrefined || !!S.unsplit; $("#unrefine").disabled = !!S.job["job-refine"];
   const n = rows.filter((r) => r.pick.checked).length, busyRedo = S.job["job-redo"];
   $("#redo-picked").textContent = `Dịch lại câu đã chọn (${n})`;
   $("#redo-picked").disabled = !n || !S.source || busyRedo; $("#redo-all").disabled = !S.source || busyRedo;

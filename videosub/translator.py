@@ -43,6 +43,7 @@ RETRIES = 4            # số lần gọi lại khi gặp 429 hoặc 5xx
 BACKOFF = 2.0          # giây; gấp đôi sau mỗi lần
 MAX_WAIT = 120         # Retry-After dài hơn mức này nghĩa là đã hết hạn mức
 CONTEXT = 3            # số câu lân cận gửi kèm mỗi phía
+REFINE_CONTEXT = 10    # khi biên tập lại: nhiều hơn, để AI đoán được quan hệ nhân vật
 
 Ask = Callable[[list[int]], Awaitable[dict[int, str]]]
 
@@ -78,8 +79,8 @@ class _Cache:
 class _Run:
     """Một lượt dịch: kết quả, tiến độ, thử lại và tạm dừng chung khi bị giới hạn lượt gọi."""
 
-    def __init__(self, job: Job, total: int, save: Callable[[dict[int, str]], None]):
-        self.job, self.total, self.save = job, total, save
+    def __init__(self, job: Job, total: int, save: Callable[[dict[int, str]], None], verb: str):
+        self.job, self.total, self.save, self.verb = job, total, save, verb
         self.done: dict[int, str] = {}
         self.failed: set[int] = set()
         self.notes: list[str] = []
@@ -89,7 +90,7 @@ class _Run:
 
     def progress(self) -> None:
         n = len(self.done) + len(self.failed)
-        self.job.update(n / self.total, f"Đang dịch {n}/{self.total} câu")
+        self.job.update(n / self.total, f"Đang {self.verb} {n}/{self.total} câu")
 
     def note(self, message: str) -> None:
         if message not in self.notes and len(self.notes) < 5:
@@ -252,7 +253,7 @@ async def _google(run: _Run, client: httpx.AsyncClient, texts: list[str], todo: 
 # ── AI ──────────────────────────────────────────────────────────────────────
 
 _TAG = re.compile(r"\[TRANSLATE_(\d+)\]((?:(?!\[TRANSLATE_\d).)*?)\[/\w*?_\1\]", re.S | re.I)
-_ANY_TAG = re.compile(r"\[/?(?:TRANSLATE_\d+|CONTEXT)\]", re.I)
+_ANY_TAG = re.compile(r"\[/?(?:(?:TRANSLATE|SOURCE)_\d+|CONTEXT)\]", re.I)
 
 
 def _parse_reply(reply: str, count: int) -> dict[int, str]:
@@ -272,24 +273,42 @@ def _parse_reply(reply: str, count: int) -> dict[int, str]:
 
 
 async def _ai(run: _Run, client: httpx.AsyncClient, texts: list[str], todo: list[int], cfg: dict, key: str,
-              used: list[dict[str, str]]) -> None:
+              used: list[dict[str, str]], draft: list[str] | None = None) -> None:
+    """draft: bản dịch có sẵn của từng câu, khi đó AI sửa lại bản này thay vì dịch từ đầu."""
     source, target = (LANG_NAMES.get(cfg[k], cfg[k]) for k in ("source_lang", "target_lang"))
     task = f"Translate the subtitles below {'' if cfg['source_lang'] == 'auto' else f'from {source} '}into {target}."
+    rules = ("Each subtitle is wrapped in [TRANSLATE_N] and [/TRANSLATE_N]. Return every subtitle wrapped in the same "
+             "tags with the same number N, one by one. Do not merge, skip or add subtitles, and keep line breaks.")
+    system, context = cfg["system_prompt"], CONTEXT
+    if draft is not None:
+        task = (f"Below are subtitles {'' if cfg['source_lang'] == 'auto' else f'in {source} '}with a draft translation into {target}. "
+                "Improve the draft, using the original text to check it.")
+        rules = ("The original of subtitle N is wrapped in [SOURCE_N] and [/SOURCE_N], its draft in [TRANSLATE_N] and [/TRANSLATE_N]. "
+                 "Return only the final translation of every subtitle, wrapped in [TRANSLATE_N] and [/TRANSLATE_N] with the same "
+                 "number N, one by one. Do not return the originals. Do not merge, skip or add subtitles, and keep line breaks.")
+        system, context = cfg["refine_prompt"], REFINE_CONTEXT
 
     async def send(ids: list[int], strict: bool = False) -> dict[int, str]:
         def quote(i: int) -> str:
             return _ANY_TAG.sub("", texts[i])
+
+        def nearby(i: int) -> str:
+            return quote(i) if draft is None else f"{quote(i)}\n=> {_ANY_TAG.sub('', draft[i])}"
+
+        def block(n: int, i: int) -> str:
+            if draft is None:
+                return f"[TRANSLATE_{n}]{quote(i)}[/TRANSLATE_{n}]"
+            return f"[SOURCE_{n}]{quote(i)}[/SOURCE_{n}]\n[TRANSLATE_{n}]{_ANY_TAG.sub('', draft[i])}[/TRANSLATE_{n}]"
         terms = {k: v for i in ids for k, v in used[i].items()}
-        parts = [task, "Each subtitle is wrapped in [TRANSLATE_N] and [/TRANSLATE_N]. Return every subtitle wrapped in the same "
-                       "tags with the same number N, one by one. Do not merge, skip or add subtitles, and keep line breaks."]
+        parts = [task, rules]
         if terms:
             parts.append(("Your previous translation ignored this glossary. Every name below MUST appear exactly as given:\n" if strict
                           else "Glossary, always use these translations:\n") + "\n".join(f"{k} = {v}" for k, v in terms.items()))
-        near = [*range(max(0, ids[0] - CONTEXT), ids[0]), *range(ids[-1] + 1, min(len(texts), ids[-1] + 1 + CONTEXT))]
+        near = [*range(max(0, ids[0] - context), ids[0]), *range(ids[-1] + 1, min(len(texts), ids[-1] + 1 + context))]
         if near:
-            parts.append("Nearby subtitles, for context only, do not translate them:\n[CONTEXT]\n" + "\n".join(map(quote, near)) + "\n[/CONTEXT]")
-        parts.append("\n".join(f"[TRANSLATE_{n}]{quote(i)}[/TRANSLATE_{n}]" for n, i in enumerate(ids, 1)))
-        reply = await llm.chat(client, [{"role": "system", "content": cfg["system_prompt"]},
+            parts.append("Nearby subtitles, for context only, do not translate them:\n[CONTEXT]\n" + "\n".join(map(nearby, near)) + "\n[/CONTEXT]")
+        parts.append("\n".join(block(n, i) for n, i in enumerate(ids, 1)))
+        reply = await llm.chat(client, [{"role": "system", "content": system},
                                         {"role": "user", "content": "\n\n".join(parts)}], cfg, key)
         return {ids[n - 1]: t for n, t in _parse_reply(llm.strip_thinking(reply), len(ids)).items()}
 
@@ -304,6 +323,8 @@ async def _ai(run: _Run, client: httpx.AsyncClient, texts: list[str], todo: list
             except ApiError:
                 again = {}  # giữ bản dịch đầu: sai name vẫn hơn không dịch
             got.update({i: t for i, t in again.items() if not broken(i, t)})
+            if draft is not None:  # bản nháp đúng name mà AI sửa thành sai thì giữ bản nháp
+                got.update({i: draft[i] for i in wrong if broken(i, got[i]) and not broken(i, draft[i])})
         return got
 
     gate = asyncio.Semaphore(cfg["translate_concurrency"])
@@ -317,6 +338,41 @@ async def _ai(run: _Run, client: httpx.AsyncClient, texts: list[str], todo: list
 
 
 # ── Điểm vào ────────────────────────────────────────────────────────────────
+
+def _process(job: Job, keys: list[str], work: Callable[[_Run, list[int]], None], use_cache: bool,
+             verb: str = "dịch", hint: str = "") -> _Run:
+    """Lấy câu đã có trong cache rồi gọi work cho phần thiếu. hint: gợi ý thêm khi thất bại hoàn toàn."""
+    failed = f"{verb.capitalize()} thất bại."
+    cache = _Cache()
+    run = _Run(job, len(keys), lambda got: cache.put((keys[i], t) for i, t in got.items()), verb)
+    try:
+        if use_cache:
+            run.done = {i: t for i, k in enumerate(keys) if (t := cache.get(k)) is not None}
+        run.progress()
+        try:
+            work(run, [i for i in range(len(keys)) if i not in run.done])
+        except _Stop as e:
+            if not run.done:
+                raise UserError(f"{failed} {e}{hint}") from None
+            run.note(str(e))
+    finally:
+        cache.db.close()
+    if not run.done:
+        raise UserError(f"{failed}\n" + "\n".join(run.notes))
+    return run
+
+
+def _key(*parts) -> str:
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
+
+
+def _names_in(texts: list[str], finder: re.Pattern | None, glossary: dict[str, str]) -> list[dict[str, str]]:
+    return [{m[0]: glossary[m[0]] for m in finder.finditer(t)} if finder else {} for t in texts]
+
+
+def _client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(limits=httpx.Limits(max_connections=None))
+
 
 def translate(job: Job, cues: list[srt.Cue], cfg: dict, key: str, terms: list[tuple[str, str]],
               *, use_cache: bool = True) -> dict:
@@ -341,38 +397,24 @@ def translate(job: Job, cues: list[srt.Cue], cfg: dict, key: str, terms: list[tu
             notes.append("Chưa áp dụng bộ name vì không đoán được ngôn ngữ nguồn. Hãy chọn ngôn ngữ ở ô Từ rồi dịch lại.")
     if method == "offline" and (_guess_lang(texts) == "zh") != (source == "zh"):
         notes.append("Phụ đề có vẻ không phải ngôn ngữ đã chọn ở ô Từ. Nếu bản dịch sai, hãy đổi ô đó rồi dịch lại.")
-    used = [{m[0]: glossary[m[0]] for m in finder.finditer(t)} if finder else {} for t in texts]
+    used = _names_in(texts, finder, glossary)
 
     # Mọi thứ làm đổi kết quả đều nằm trong khóa cache; key và tốc độ gọi thì không.
     scope = (["google"] if google else offline.scope(source) if method == "offline" else
              ["llm", url, cfg["model"].strip(), cfg["temperature"], cfg["system_prompt"]])
-    keys = [hashlib.sha256(json.dumps([*scope, source, target, sorted(u.items()), t]).encode()).hexdigest() for t, u in zip(texts, used)]
-    cache = _Cache()
-    run = _Run(job, len(texts), lambda got: cache.put((keys[i], t) for i, t in got.items()))
-    try:
-        if use_cache:
-            run.done = {i: t for i, k in enumerate(keys) if (t := cache.get(k)) is not None}
-        run.progress()
-        todo = [i for i in range(len(texts)) if i not in run.done]
+    keys = [_key(*scope, source, target, sorted(u.items()), t) for t, u in zip(texts, used)]
 
+    def work(run: _Run, todo: list[int]) -> None:
         async def main() -> None:
-            async with httpx.AsyncClient(limits=httpx.Limits(max_connections=None)) as client:
+            async with _client() as client:
                 await (_google(run, client, texts, todo, source, cfg, finder, glossary) if google else _ai(run, client, texts, todo, cfg, key, used))
 
-        try:
-            if method != "offline":
-                run_async(job, main())
-            elif todo:
-                offline.translate(run, texts, todo, source, finder, glossary)
-        except _Stop as e:
-            if not run.done:
-                raise UserError(f"Dịch thất bại. {e}" + ("" if google else "\nCó thể tạm dùng Google miễn phí: Cài đặt > Cách dịch.")) from None
-            run.note(str(e))
-    finally:
-        cache.db.close()
-    if not run.done:
-        raise UserError("Dịch thất bại.\n" + "\n".join(run.notes))
+        if method != "offline":
+            run_async(job, main())
+        elif todo:
+            offline.translate(run, texts, todo, source, finder, glossary)
 
+    run = _process(job, keys, work, use_cache, hint="" if google else "\nCó thể tạm dùng Google miễn phí: Cài đặt > Cách dịch.")
     result = {filled[i]: t for i, t in run.done.items()}
     merged = [srt.Cue(c.index, c.start, c.end, result.get(i, c.text)) for i, c in enumerate(cues)]
     kept = [i for i in filled if i not in result]
@@ -381,3 +423,29 @@ def translate(job: Job, cues: list[srt.Cue], cfg: dict, key: str, terms: list[tu
         notes.append(f"Chưa áp dụng được bộ name ở câu {', '.join(map(str, lost[:20]))}{'…' if len(lost) > 20 else ''}. Hãy sửa tay các câu này.")
     # Lỗi đã được cứu bằng cách thử lại thì không cần báo.
     return {"cues": [c.dict() for c in merged], "partial": bool(kept), "notes": notes + (run.notes if kept else []), "untranslated": kept}
+
+
+def refine(job: Job, source: list[srt.Cue], draft: list[srt.Cue], cfg: dict, key: str, terms: list[tuple[str, str]],
+           *, use_cache: bool = True) -> dict:
+    """AI sửa lại bản dịch có sẵn (từ bất kỳ cách dịch nào) theo bản gốc và bộ name. Câu không sửa được giữ bản dịch cũ."""
+    if not config.ai_configured(cfg):
+        raise UserError("Biên tập lại cần AI. Hãy nhập Base URL và model ở tab Cài đặt (vẫn dịch bằng Google được).")
+    filled = [i for i, (a, b) in enumerate(zip(source, draft, strict=True)) if a.text.strip() and b.text.strip()]
+    if not filled:
+        raise UserError("Không có câu nào có đủ bản gốc và bản dịch để biên tập.")
+    texts, drafts = [source[i].text for i in filled], [draft[i].text for i in filled]
+    used = _names_in(texts, names.pattern([k for k, _ in terms]), dict(terms))
+    scope = ("refine", llm.endpoint(cfg["base_url"]), cfg["model"].strip(), cfg["temperature"], cfg["refine_prompt"], cfg["source_lang"], cfg["target_lang"])
+    keys = [_key(*scope, sorted(u.items()), t, d) for t, d, u in zip(texts, drafts, used)]
+
+    def work(run: _Run, todo: list[int]) -> None:
+        async def main() -> None:
+            async with _client() as client:
+                await _ai(run, client, texts, todo, cfg, key, used, drafts)
+        run_async(job, main())
+
+    run = _process(job, keys, work, use_cache, verb="biên tập")
+    result = {filled[i]: t for i, t in run.done.items()}
+    kept = [i for i in filled if i not in result]
+    return {"cues": [srt.Cue(c.index, c.start, c.end, result.get(i, c.text)).dict() for i, c in enumerate(draft)],
+            "partial": bool(kept), "notes": run.notes if kept else [], "untranslated": kept}

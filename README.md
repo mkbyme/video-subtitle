@@ -166,6 +166,16 @@ Key không hiện lại đầy đủ trên giao diện và không ghi vào log.
 - Model dịch từng câu riêng, không nhìn câu trước sau và không nhận prompt, nên lời thoại khó sẽ kém Google hoặc AI.
 - Bộ name vẫn dùng được. Câu nào không áp dụng được tên thì app báo số câu để bạn sửa. Thẻ định dạng nằm giữa câu (ví dụ chỉ in nghiêng một từ) bị bỏ, thẻ bao cả dòng thì được giữ.
 
+## Biên tập lại bản dịch bằng AI
+
+Sau khi dịch bằng Google, AI Offline hoặc AI khác, bấm **AI biên tập lại bản dịch** dưới ô **Bản dịch**. AI đọc bản gốc, bản dịch hiện có, bộ name đang chọn và 10 câu trước, 10 câu sau mỗi lô, rồi sửa chỗ sai nghĩa, xưng hô không nhất quán và tên chưa đúng.
+
+- Cần khai báo AI ở Cài đặt > **Kết nối AI**, kể cả khi dịch bằng Google hay AI Offline. Bước này dùng chung model, Temperature và số câu mỗi lần gọi với dịch bằng AI. Phụ đề được gửi tới endpoint đó.
+- Cần bản gốc có cùng số câu. Mở file đã dịch sẵn thì đưa bản gốc vào ô Nội dung trước. Đã tách câu thì hoàn tác tách rồi mới biên tập.
+- Số câu và mốc thời gian giữ nguyên. Câu nào AI không trả lời được thì giữ bản dịch cũ.
+- **Hoàn tác biên tập** trả lại bản trước đó, nhưng mất khi tải lại trang.
+- Ba prompt (dịch, biên tập, gợi ý name) sửa được ở Cài đặt > **Prompt AI**.
+
 ## Bộ name (map tên riêng)
 
 Mỗi bộ là một file `name/<ngôn ngữ đích>/<chủ đề>.txt`, ví dụ `name/vi/lich_su.txt`:

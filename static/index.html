@@ -96,6 +96,12 @@
       <button id="unsplit" hidden>Hoàn tác tách</button>
     </div>
     <div id="split-note" class="notice" hidden></div>
+    <div class="row">
+      <button id="refine" disabled title="AI đối chiếu bản gốc, bản dịch, bộ name và các câu xung quanh rồi sửa lại bản dịch. Dùng được với bản dịch từ Google, AI Offline hoặc AI khác.">AI biên tập lại bản dịch</button>
+      <button id="unrefine" hidden>Hoàn tác biên tập</button>
+    </div>
+    <div id="job-refine" class="job" hidden></div>
+    <div id="refine-note" class="notice" hidden></div>
     <div id="job-suggest" class="job" hidden></div>
     <div id="suggest-note" class="notice" hidden></div>
   </section>
@@ -231,6 +237,7 @@
 </main>
 
 <main id="view-settings" class="cols" hidden>
+  <div>
   <section class="card">
     <h2>Cách dịch</h2>
     <label class="field">Dịch bằng
@@ -249,7 +256,7 @@
     <div id="job-offline-set" class="job" hidden></div>
     <small class="muted" data-method="offline">Mỗi model dịch một chiều và chỉ tải một lần; sau đó dịch không cần Internet, phụ đề không rời khỏi máy chạy app. Model Trung → Việt theo văn phong truyện: luôn xưng ta, ngươi, hắn, nàng, kể cả phim hiện đại. Model không hiểu ngữ cảnh giữa các câu nên kém Google hoặc AI ở lời thoại khó.</small>
     <h2>Kết nối AI (OpenAI-compatible)</h2>
-    <p class="muted" data-method="gtxFreeAPI offline">Không cần cho cách dịch đang chọn. Phần này chỉ dùng cho AI gợi ý name, có thể bỏ qua.</p>
+    <p class="muted" data-method="gtxFreeAPI offline">Không cần cho cách dịch đang chọn. Phần này chỉ dùng cho AI biên tập lại bản dịch và AI gợi ý name, có thể bỏ qua.</p>
     <label class="field">Endpoint / Base URL
       <input id="set-base_url" list="urls" spellcheck="false">
       <datalist id="urls">
@@ -266,21 +273,16 @@
     <label class="field">Model <input id="set-model" spellcheck="false" placeholder="ví dụ: gpt-4o-mini, qwen3"></label>
     <div class="grid3">
       <label class="field">Timeout (giây) <input id="set-timeout" type="number" min="5" max="1200" required></label>
-      <label class="field" data-method="llm">Temperature <input id="set-temperature" type="number" min="0" max="2" step="0.1" required></label>
-      <label class="field" data-method="llm">Số câu / lần gọi <input id="set-batch_size" type="number" min="1" max="200" required></label>
+      <label class="field">Temperature <input id="set-temperature" type="number" min="0" max="2" step="0.1" required></label>
+      <label class="field">Số câu / lần gọi <input id="set-batch_size" type="number" min="1" max="200" required></label>
     </div>
     <div class="row"><button id="test-llm">Test kết nối</button></div>
-    <label class="field" data-method="llm">Prompt dịch <textarea id="set-system_prompt" rows="12"></textarea></label>
-    <div class="row" data-method="llm"><button id="reset-prompt">Khôi phục prompt dịch mặc định</button></div>
-    <label class="field">Prompt gợi ý name <textarea id="set-suggest_prompt" rows="12"></textarea>
-      <small class="muted">AI phải trả mỗi tên một dòng, dạng LOẠI|tên gốc|tên dịch hoặc tên gốc=tên dịch. Dòng trông như câu thoại sẽ bị loại.</small></label>
-    <div class="row"><button id="reset-suggest">Khôi phục prompt gợi ý name mặc định</button></div>
     <div id="llm-note" class="notice" hidden></div>
   </section>
 
   <section class="card">
     <h2>Hiệu năng</h2>
-    <label class="field" data-method="llm">Số lượt gọi AI cùng lúc
+    <label class="field">Số lượt gọi AI cùng lúc
       <input id="set-translate_concurrency" type="number" min="1" max="50" step="1" required>
       <small class="muted">Tăng lên để dịch nhanh hơn. API trả phí thường chịu được 3–10. Ollama trên máy hoặc gói miễn phí nên để 1; nếu bị báo giới hạn lượt gọi thì giảm xuống.</small></label>
     <label class="field">Số câu TTS đọc cùng lúc
@@ -292,6 +294,21 @@
     <p id="tts-plan" class="notice"></p>
     <div class="row"><button id="save-settings" class="primary">Lưu cài đặt</button></div>
     <div id="settings-note" class="notice" hidden></div>
+  </section>
+  </div>
+
+  <section class="card">
+    <h2>Prompt AI</h2>
+    <label class="field">Prompt dịch <textarea id="set-system_prompt" rows="10"></textarea>
+      <small class="muted">Dùng khi Dịch bằng AI (OpenAI-compatible). Google và AI Offline không nhận prompt.</small></label>
+    <div class="row"><button id="reset-prompt">Khôi phục prompt dịch mặc định</button></div>
+    <label class="field">Prompt biên tập lại bản dịch <textarea id="set-refine_prompt" rows="12"></textarea>
+      <small class="muted">Dùng cho nút AI biên tập lại bản dịch. App tự gửi kèm bản gốc, bản dịch hiện có, các name xuất hiện trong câu và những câu xung quanh.</small></label>
+    <div class="row"><button id="reset-refine">Khôi phục prompt biên tập mặc định</button></div>
+    <label class="field">Prompt gợi ý name <textarea id="set-suggest_prompt" rows="12"></textarea>
+      <small class="muted">AI phải trả mỗi tên một dòng, dạng LOẠI|tên gốc|tên dịch hoặc tên gốc=tên dịch. Dòng trông như câu thoại sẽ bị loại.</small></label>
+    <div class="row"><button id="reset-suggest">Khôi phục prompt gợi ý name mặc định</button></div>
+    <div id="prompt-note" class="notice" hidden></div>
   </section>
 </main>
 

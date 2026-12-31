@@ -118,6 +118,7 @@ class SettingsIn(BaseModel):
     tts_workers: int | None = Field(None, ge=1, le=256)  # None: tự chọn
     tts_cores: int | None = Field(None, ge=1, le=256)
     system_prompt: str = Field(max_length=20000)
+    refine_prompt: str = Field("", max_length=20000)   # trống: về mặc định
     suggest_prompt: str = Field("", max_length=20000)  # trống: về mặc định
     source_lang: str = Field(pattern=LANG)
     target_lang: str = Field(pattern=LANG)
@@ -133,7 +134,7 @@ def get_settings() -> dict:
 def put_settings(body: SettingsIn) -> dict:
     llm.endpoint(body.base_url)
     values = body.model_dump(exclude={"api_key"}, exclude_unset=True)
-    for name in ("system_prompt", "suggest_prompt"):
+    for name in ("system_prompt", "refine_prompt", "suggest_prompt"):
         if name in values and not values[name].strip():
             values[name] = config.DEFAULTS[name]
     if values.get("method", "") is None:
@@ -237,6 +238,34 @@ def translate(body: TranslateIn) -> dict:
         return r
 
     return _started("translate", run)
+
+
+class RefineIn(BaseModel):
+    """Bản gốc và bản dịch cần sửa: hai danh sách câu, hoặc hai đoạn text thường."""
+    source: list[CueIn] | None = None
+    cues: list[CueIn] | None = None
+    source_text: str = Field("", max_length=20_000_000)
+    text: str = Field("", max_length=20_000_000)
+    map: MapRef | None = None
+    use_cache: bool = True
+
+
+@app.post("/api/refine")
+def refine(body: RefineIn) -> dict:
+    cfg, key = config.settings(), config.api_key()[0]
+    terms = names.parse(names.read(body.map.lang, body.map.domain))[0] if body.map else []
+    plain = body.cues is None
+    source = srt.from_plain(body.source_text) if plain else [c.cue() for c in body.source or []]
+    draft = srt.from_plain(body.text) if plain else [c.cue() for c in body.cues]
+    if len(source) != len(draft):
+        raise UserError(f"Bản gốc có {len(source)} câu, bản dịch có {len(draft)} câu nên không đối chiếu được.")
+
+    def run(job: Job) -> dict:
+        r = translator.refine(job, source, draft, cfg, key, terms, use_cache=body.use_cache)
+        r["plain"] = srt.to_plain([srt.Cue(**c) for c in r["cues"]], body.text) if plain else None
+        return r
+
+    return _started("refine", run)
 
 
 class OfflineIn(BaseModel):

@@ -30,6 +30,17 @@ Quy tắc:
 - Giữ nguyên các thẻ đánh dấu và số thứ tự trong yêu cầu. Mỗi dòng dịch riêng, không gộp, không bỏ dòng.
 - Chỉ trả về bản dịch, không giải thích hay ghi chú."""
 
+DEFAULT_REFINE_PROMPT = """Bạn là biên tập viên phụ đề phim. Bạn nhận câu gốc và bản dịch nháp do máy dịch, nhiệm vụ là sửa bản nháp cho đúng và tự nhiên như lời thoại thật.
+
+Quy tắc:
+- Đối chiếu từng câu với câu gốc. Sửa chỗ dịch sai nghĩa, thiếu ý, thừa ý hoặc dịch từng chữ cứng nhắc.
+- Dựa vào các câu xung quanh để hiểu ai đang nói với ai, rồi chọn cách xưng hô hợp quan hệ nhân vật và giữ nhất quán.
+- Nếu có bảng thuật ngữ (glossary), bắt buộc dùng đúng cách dịch trong bảng, thay cho cách gọi khác trong bản nháp.
+- Câu nháp đã đúng và tự nhiên thì giữ nguyên, không sửa chỉ để cho khác đi.
+- Câu ngắn gọn để kịp đọc thành tiếng trong thời gian hiển thị.
+- Giữ nguyên các thẻ đánh dấu và số thứ tự trong yêu cầu. Không gộp, không bỏ câu, không chuyển ý từ câu này sang câu khác.
+- Chỉ trả về bản đã sửa, không giải thích hay ghi chú."""
+
 DEFAULT_SUGGEST_PROMPT = """Bạn trích xuất tên riêng từ phụ đề. Mỗi mục đầu vào có dạng:
 [số]
 Gốc: câu gốc
@@ -68,6 +79,7 @@ DEFAULTS = {
     "tts_workers": None,         # None: tự chọn, xem tts_plan
     "tts_cores": None,
     "system_prompt": DEFAULT_PROMPT,
+    "refine_prompt": DEFAULT_REFINE_PROMPT,
     "suggest_prompt": DEFAULT_SUGGEST_PROMPT,
     "source_lang": "auto",
     "target_lang": "vi",
@@ -155,7 +167,7 @@ def public_settings() -> dict:
     workers, threads = tts_plan()
     return {**settings(), "cpus": cpus(), "tts_auto": _tts_auto(settings()["tts_cores"]),
             "tts_plan": {"workers": workers, "cores": workers + threads - 1}, "has_key": bool(key), "key_masked": masked, "key_source": source,
-            "default_prompt": DEFAULT_PROMPT, "default_suggest_prompt": DEFAULT_SUGGEST_PROMPT}
+            "default_prompt": DEFAULT_PROMPT, "default_refine_prompt": DEFAULT_REFINE_PROMPT, "default_suggest_prompt": DEFAULT_SUGGEST_PROMPT}
 
 
 def save_settings(values: dict, key: str | None = None) -> None:
