@@ -17,7 +17,7 @@ bash install.sh                                # the README's curl one-liner: cl
 - The Docker image writes all data to `VIDEOSUB_DATA=/data`. `.github/workflows/docker.yml` tests it and pushes amd64 + arm64 to GHCR.
 - The image compiles its own FFmpeg with every decoder and demuxer but only the encoders and muxers the app writes: a new output format must be added to `Dockerfile` (configure names differ, e.g. `movtext`). It also leaves out `gradio`, `librosa` and `pytest`.
 - Without `VIDEOSUB_PASSWORD` only a localhost `Host` is accepted. With it, any host is, behind HTTP Basic.
-- `static/`: plain HTML/JS, no build step. `names.js` holds the shared helpers and the name manager; `stt.js` and `stt-worker.js` hold the speech recognition tab; `live.js` holds live dubbing; `app.js` holds the rest.
+- `static/`: plain HTML/JS, no build step. `names.js` holds the shared helpers and the name manager; `stt.js` and `stt-worker.js` hold the speech recognition tab; `live.js` holds live dubbing; `theme.js` holds the light/dark switch (loaded in `<head>`; colours must use the `light-dark()` variables in `style.css`); `app.js` holds the rest.
 - Long work returns `{"job": id}` and the UI polls `/api/jobs/{id}`. Raise `UserError` for messages meant for the user.
 - Media, tracks and file tokens live in memory only; subtitles are kept by the browser (localStorage).
 - `srt.split_long` (the Tách câu button) breaks the one-to-one match between source and translated cues. The UI therefore sets `S.source = null` and keeps the earlier pair in `S.unsplit` for undo and name suggestions; clear it with `dropUnsplit` whenever other subtitles are loaded.

@@ -2,6 +2,8 @@
 
 Web app chạy trên máy bạn, gồm 4 tab nối tiếp nhau: **Nhận dạng → Dịch → TTS & Video → Mixer**, và tab **Cài đặt**.
 
+Nút ở góc trên bên phải đổi giao diện sáng/tối. Mặc định theo hệ thống.
+
 ## Cài đặt và chạy
 
 Cần sẵn: Python >= 3.10 (có `venv`), `ffmpeg`, `git`, `curl`. Trên Ubuntu/Debian:

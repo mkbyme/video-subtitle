@@ -10,6 +10,7 @@ header { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; pad
 h1 { font-size: 17px; margin: 0; } h2 { font-size: 15px; margin: 6px 0; }
 nav button { border: 0; background: none; padding: 8px 14px; border-radius: 6px; }
 nav button[aria-selected=true] { background: var(--sel); color: var(--accent); font-weight: 600; }
+#theme { margin-left: auto; }
 .cols { display: grid; grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr); gap: 16px; padding: 16px 20px; max-width: 1500px; margin: auto; align-items: start; }
 @media (max-width: 900px) { .cols { grid-template-columns: minmax(0, 1fr); } }
 .cols.even { grid-template-columns: repeat(2, minmax(0, 1fr)); }
