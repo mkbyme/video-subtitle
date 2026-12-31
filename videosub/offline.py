@@ -18,11 +18,11 @@ MODELS: dict[str, dict] = json.loads((Path(__file__).parent / "offline_models.js
 # Trung: theo tác giả model; no_repeat_ngram_size làm hỏng tên riêng. Anh: theo generation_config của model.
 DECODE = {"zh": {"beam_size": 2, "repetition_penalty": 1.2}, "en": {"beam_size": 4}}
 PREFIX = {"zh": [], "en": [">>vie<<"]}
-RULES = 1           # tăng khi đổi cách ngắt câu hoặc áp name, để bản dịch cũ trong cache không được dùng lại
+RULES = 2           # tăng khi đổi cách ngắt câu hoặc áp name, để bản dịch cũ trong cache không được dùng lại
 MAX_TOKENS = 160    # dài hơn thì model bắt đầu bỏ sót
 GROUP = 64          # số câu giữa hai lần xem có bị hủy không
 # Các ký hiệu được cả hai model chép nguyên (đã đo). Tên tiếng Việt để trong câu gốc thì bị model làm hỏng.
-MARKS = ("QX7", "KX7", "RX7", "ZX9", "ZQ1", "VX1")
+MARKS = tuple(f"{a}X{n}" for n in "712345689" for a in "QKRVJ")
 
 _run_lock = threading.Lock()   # dịch dùng gần hết CPU, mỗi lúc một việc
 _loaded: tuple[str, "_Model"] | None = None
@@ -158,6 +158,25 @@ def _swap(text: str, table: dict[str, str]) -> str:
     return re.sub("|".join(map(re.escape, table)), lambda m: table[m[0]], text) if table else text
 
 
+def _restore(text: str, back: dict[str, str], glossary: dict[str, str]) -> str:
+    """Đổi ký hiệu thành tên dịch: tách khỏi chữ đứng sát, và viết hoa nếu ở đầu câu."""
+    if not back:
+        return text
+    mark = "|".join(back)
+    text = re.sub(rf"(?<=\w)(?={mark})|(?<={mark})(?=\w)", " ", text)
+
+    def name(m: re.Match) -> str:
+        value, before = glossary[back[m[0]]], text[:m.start()]
+        first = not re.search(r"\w", before) or re.search(r"(?<!\.)[.!?][\"'”’)]*\s+[\"'“‘(]*$", before)
+        return value[:1].upper() + value[1:] if first else value
+    return re.sub(mark, name, text)
+
+
+def _kept(text: str, source: str, back: dict[str, str]) -> bool:
+    """Mọi ký hiệu trong câu gốc đều còn, và không cái nào bị lặp thêm."""
+    return all(1 <= text.count(m) <= source.count(m) for m in back if m in source)
+
+
 def _group(model: _Model, texts: list[str], finder: re.Pattern | None, glossary: dict[str, str]) -> list[str | None]:
     """Bản dịch từng câu; None nếu model không trả về gì."""
     parts: list[tuple[str, dict[str, str]]] = []     # (đoạn đã thay ký hiệu, ký hiệu -> tên gốc)
@@ -185,14 +204,21 @@ def _group(model: _Model, texts: list[str], finder: re.Pattern | None, glossary:
             plan.append((head, tail, count, range(first, len(parts))))
         plans.append(plan)
 
-    done = model([p for p, _ in parts])
-    wrong = []
-    for i, (p, back) in enumerate(parts):
-        if any(not 1 <= done[i].count(m) <= p.count(m) for m in back if m in p):
-            wrong.append(i)   # mất hoặc lặp ký hiệu: bỏ, dịch lại với tên gốc
-        else:
-            done[i] = _swap(done[i], {m: glossary[k] for m, k in back.items()})
-    for i, text in zip(wrong, model([_swap(*parts[i]) for i in wrong])):
+    done = [""] * len(parts)
+    left = list(range(len(parts)))
+    for shift in (0, 2, 11):   # mất hoặc lặp ký hiệu thì thử lại với bộ ký hiệu khác
+        moved = {m: MARKS[(n + shift) % len(MARKS)] for n, m in enumerate(MARKS)}
+        tries = [(_swap(p, {m: moved[m] for m in back}), {moved[m]: k for m, k in back.items()}) for p, back in (parts[i] for i in left)]
+        again = []
+        for i, (p, back), text in zip(left, tries, model([p for p, _ in tries])):
+            if _kept(text, p, back):
+                done[i] = _restore(text, back, glossary)
+            else:
+                again.append(i)
+        left = again
+        if not left:
+            break
+    for i, text in zip(left, model([_swap(*parts[i]) for i in left])):   # đành dịch với tên gốc
         done[i] = text
 
     out: list[str | None] = []

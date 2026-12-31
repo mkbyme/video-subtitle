@@ -76,22 +76,34 @@ TERMS = [("张三", "Trương Tam"), ("李世民", "Lý Thế Dân")]
 
 def test_names_go_through_marks(model):
     r = run(["张三和李世民来了，张三！"], terms=TERMS)
-    assert model.calls == [["QX7和KX7来了，QX7！"], []]
-    assert texts(r) == ["vi Trương Tam和Lý Thế Dân来了，Trương Tam！"] and not r["notes"]
+    assert model.calls[0] == ["QX7和KX7来了，QX7！"]
+    assert texts(r) == ["vi Trương Tam 和 Lý Thế Dân 来了，Trương Tam！"] and not r["notes"]
 
 
-@pytest.mark.parametrize("bad", [lambda t: "mất", lambda t: t + " QX7 QX7"])
+@pytest.mark.parametrize("bad", [lambda t: "mất", lambda t: t + t])
 def test_broken_marks_fall_back_and_are_reported(model, bad):
-    model.reply = lambda t: bad(t) if "QX7" in t else f"vi {t}"
+    model.reply = lambda t: bad(t) if re.search(r"X\d", t) else f"vi {t}"
     r = run(["张三来了", "走吧"], terms=TERMS)
     assert texts(r) == ["vi 张三来了", "vi 走吧"]
     assert "câu 10." in r["notes"][0]
 
 
-def test_more_names_than_marks_and_mark_in_source(model):
-    terms = [(c, f"Tên{i}") for i, c in enumerate("甲乙丙丁戊己庚")]
-    r = run(["QX7甲乙丙丁戊己庚"], terms=terms)
-    assert "QX7" in texts(r)[0] and "己" in texts(r)[0] and "Tên4" in texts(r)[0] and r["notes"]
+def test_lost_mark_is_retried_with_another(model):
+    model.reply = lambda t: "mất" if "QX7" in t else f"vi {t}"
+    r = run(["张三来了"], terms=TERMS)
+    assert texts(r) == ["vi Trương Tam 来了"] and not r["notes"]
+
+
+def test_many_names_in_one_cue_and_mark_in_source(model):
+    chars = "甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉"
+    r = run(["QX7" + chars], terms=[(c, f"Tên{i}.") for i, c in enumerate(chars)])
+    assert texts(r)[0].startswith("vi QX7 Tên0.") and all(f"Tên{i}." in texts(r)[0] for i in range(20)) and not r["notes"]
+
+
+def test_name_is_spaced_and_capitalized_at_sentence_start():
+    back, g = {"QX7": "长老", "KX7": "师尊"}, {"长老": "trưởng lão", "师尊": "sư tôn"}
+    assert offline._restore("QX7KX7 đi. QX7 và KX7", back, g) == "Trưởng lão sư tôn đi. Trưởng lão và sư tôn"
+    assert offline._restore("- KX7... QX7đi", back, g) == "- Sư tôn... trưởng lão đi"
 
 
 def test_cache_depends_on_direction_and_names(model):

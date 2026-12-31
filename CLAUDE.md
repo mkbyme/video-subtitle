@@ -63,7 +63,7 @@ Pure Python with `httpx`; it replaced the `subtitle-translator` CLI in December 
 ## Offline translation (`offline.py`)
 
 - Two one-way Marian models on the server through `ctranslate2`, pinned in `offline_models.json` by commit, size and SHA-256. There is no browser mode: HachimiMT-60-QT has no official ONNX, and the community export does not load in Transformers.js.
-- Glossary terms are replaced by `MARKS` before translating and restored after. Both models copied every mark in our tests but mangle Vietnamese names left in the source, so do not substitute names directly. Cues whose marks are lost or repeated are translated without them and reported.
+- Glossary terms are replaced by `MARKS` before translating and restored after. Both models copied every mark in our tests but mangle Vietnamese names left in the source, so do not substitute names directly. Lost or repeated marks are retried with other marks; only then is the cue translated without them and reported.
 - English must be sent one sentence at a time (the model drops the rest). Do not set `no_repeat_ngram_size`: it corrupts Chinese names.
 - Bump `RULES` when sentence splitting or name handling changes, because it is part of the cache key. A model bump changes the key through its commit.
 - In the HTML, `data-method` lists the methods an element is shown for.
