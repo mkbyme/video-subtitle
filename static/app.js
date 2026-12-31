@@ -213,8 +213,8 @@ action("#split", "#split-note", async () => {
   const before = S.cues, limit = splitLimit.valueAsNumber;
   const r = await api("POST", "/api/srt/split", { cues: before, limit });
   if (S.cues !== before || outEdited) throw new Error("Bản dịch vừa thay đổi trong lúc tách. Hãy bấm Tách câu lại.");
-  const long = r.long ? `${r.long} câu vẫn dài hơn ${limit} ký tự vì không có chỗ cắt hoặc thời gian quá ngắn.` : "";
-  if (!r.split) return note("#split-note", long || `Không có câu nào dài hơn ${limit} ký tự.`, long ? "warn" : "");
+  const long = r.long ? `${r.long} câu vẫn dài hơn nhiều so với ${limit} ký tự vì không có chỗ cắt hoặc thời gian quá ngắn.` : "";
+  if (!r.split) return note("#split-note", long || `Không có câu nào cần tách. Câu chỉ dài hơn ${limit} ký tự một chút mà không có dấu câu để ngắt thì được giữ nguyên.`, long ? "warn" : "");
   S.unsplit ||= { source: S.source, cues: before, edited: false };
   S.source = null;
   setCues(r.cues); $("#out-text").value = await dumpSrt(r.cues);

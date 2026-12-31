@@ -193,6 +193,24 @@ def test_split_prefers_sentence_end_then_comma():
         "Tôi đã nói rồi.", "Anh không được đến đó, nghe rõ chưa hả?"]
 
 
+def test_split_exceeds_limit_a_little_to_end_at_punctuation():
+    assert _split("Nếu như ngươi không chịu giao ra bảo vật trong tay, thì hôm nay đừng hòng rời khỏi nơi này nửa bước")[0] == [
+        "Nếu như ngươi không chịu giao ra bảo vật trong tay,", "thì hôm nay đừng hòng rời khỏi nơi này nửa bước"]
+    assert _split("Sau khi đánh bại toàn bộ kẻ địch ở ngoài thành, Lý Thần dẫn quân trở về kinh đô, chờ hoàng đế ban thưởng")[0] == [
+        "Sau khi đánh bại toàn bộ kẻ địch ở ngoài thành,", "Lý Thần dẫn quân trở về kinh đô,", "chờ hoàng đế ban thưởng"]
+    whole = "Chúng ta phải nhanh chóng rời khỏi khu rừng này ngay"
+    assert _split(whole) == ([whole], {"split": 0, "short": 0, "long": 0})
+    # Không có dấu câu trong tầm với: cắt giữa cụm từ thì vẫn phải nằm trong giới hạn.
+    parts, _ = _split("một hai ba bốn năm sáu bảy tám chín mười " * 3 + "hết, rồi thôi")
+    assert all(len(p) <= 42 or len(p) <= 56 and (p[-1] == "," or p is parts[-1]) for p in parts)
+
+
+@pytest.mark.parametrize("mark", [".", "?", "!", "...", "…", ",", ";", ":", " —", " –", " -", ")", '."', "。", "，"])
+def test_split_uses_every_punctuation_mark(mark):
+    head, tail = "Hắn đã đi khỏi nơi này từ rất lâu về trước rồi" + mark, "không một ai còn nhớ tới hắn nữa cả"
+    assert _split(f"{head} {tail}")[0] == [head, tail]
+
+
 def test_split_long_text_fits_and_loses_nothing():
     text = "ngày xưa có một người thợ săn sống trong khu rừng già cùng con chó nhỏ của mình " * 4
     parts, stats = _split(text.strip())
@@ -226,7 +244,7 @@ def test_split_chinese():
 
 
 def test_split_impossible_cases_are_reported():
-    assert _split("a" * 50) == (["a" * 50], {"split": 0, "short": 0, "long": 1})
+    assert _split("a" * 60) == (["a" * 60], {"split": 0, "short": 0, "long": 1})
     assert _split("một hai ba bốn năm", 10, 0, 5) == (["một hai ba bốn năm"], {"split": 0, "short": 0, "long": 1})
     assert _split("một hai ba bốn năm", 10, 0, 1000)[1] == {"split": 1, "short": 2, "long": 0}
 

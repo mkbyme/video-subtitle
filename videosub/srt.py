@@ -177,15 +177,23 @@ def _units(text: str) -> list[_Unit]:
     return units
 
 
+_PAUSE = 0.3  # phí cao nhất của chỗ cắt tự nhiên (dấu câu, xuống dòng)
+
+
+def _slack(limit: int) -> int:
+    """Số ký tự một đoạn được vượt giới hạn để kết thúc ở dấu câu thay vì cụt giữa chừng."""
+    return min(15, limit // 3)
+
+
 def _cut_cost(a: _Unit, b: _Unit) -> float:
     left, right = a.plain, b.plain
     if _ends(left):
         return 0
     if b.newline:
         return 0.1
-    if left.rstrip(_CLOSE)[-1:] in tuple(",;:，、；：،"):
-        return 0.3
-    return 1.2 if left[:1].isupper() and right[:1].isupper() else 0.8  # tránh cắt đôi tên riêng
+    if left == "-" or left[-1] in ")]）】" or left.rstrip(_CLOSE)[-1:] in tuple(",;:，、；：،–—"):
+        return _PAUSE
+    return 6.4 if left[:1].isupper() and right[:1].isupper() else 6  # tránh cắt đôi tên riêng
 
 
 def _split_cue(cue: Cue, limit: int) -> list[Cue]:
@@ -194,6 +202,7 @@ def _split_cue(cue: Cue, limit: int) -> list[Cue]:
     sizes = [len(u.plain) for u in units]
     if sum(sizes) + sum(len(u.sep) for u in units) <= limit:
         return [cue]
+    slack = _slack(limit)
     # best[j]: (phí, điểm cắt trước đó, độ dài đoạn) khi chia xong j phần đầu.
     best: list[tuple[float, int, int]] = [(0, 0, 0)]
     for j in range(1, len(units) + 1):
@@ -201,10 +210,13 @@ def _split_cue(cue: Cue, limit: int) -> list[Cue]:
         size, options = 0, []
         for i in range(j - 1, -1, -1):
             size += sizes[i] + (len(units[i + 1].sep) if i + 1 < j else 0)
-            if size > limit and i < j - 1:
+            if size > limit + slack and i < j - 1:
                 break
-            options.append((best[i][0] + 1 + (1 - size / limit) ** 2 + after, i, size))
-        best.append(min(options))
+            if size > limit and after > _PAUSE and i < j - 1:
+                continue
+            fit = (1 - size / limit) ** 2 if size <= limit else 1.5 + (size - limit) / slack
+            options.append((best[i][0] + 1 + fit + after, i, size))
+        best.append(min(options, key=lambda o: (round(o[0], 6), -o[1])))  # hòa thì đoạn đầu dài hơn
     cuts, j = [], len(units)
     while j:
         cuts.append((best[j][1], j, best[j][2]))
@@ -232,12 +244,13 @@ def _split_cue(cue: Cue, limit: int) -> list[Cue]:
 def split_long(cues: list[Cue], limit: int) -> tuple[list[Cue], dict]:
     """Chia câu dài hơn `limit` ký tự (không tính thẻ) thành các phụ đề nối tiếp nhau, thời gian chia theo số ký tự.
 
-    Trả thêm số câu đã tách, số đoạn hiện quá ngắn để kịp đọc và số câu vẫn dài hơn giới hạn."""
+    Đoạn kết thúc ở dấu câu được vượt giới hạn tối đa `_slack(limit)` ký tự.
+    Trả thêm số câu đã tách, số đoạn hiện quá ngắn để kịp đọc và số câu vẫn dài hơn cả mức được vượt."""
     groups = [_split_cue(c, limit) for c in cues]
     parts = [c for g in groups if len(g) > 1 for c in g]
     out = [c for g in groups for c in g]
     stats = {"split": sum(len(g) > 1 for g in groups), "short": sum(c.end - c.start < 700 for c in parts),
-             "long": sum(len(spoken(c.text)) > limit for c in out)}
+             "long": sum(len(spoken(c.text)) > limit + _slack(limit) for c in out)}
     if stats["split"]:
         out = [Cue(n, c.start, c.end, c.text) for n, c in enumerate(out, 1)]
     return out, stats

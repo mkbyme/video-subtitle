@@ -91,8 +91,8 @@
       <button id="suggest" disabled title="AI tìm tên riêng trong bản gốc và bản dịch để thêm vào bộ name">AI gợi ý name từ bản dịch</button>
     </div>
     <div class="row">
-      <label>Tối đa <input id="split-limit" type="number" min="10" max="500" step="1" value="42" required> ký tự mỗi câu</label>
-      <button id="split" disabled title="Chia câu dài thành nhiều phụ đề ngắn nối tiếp nhau">Tách câu</button>
+      <label>Khoảng <input id="split-limit" type="number" min="10" max="500" step="1" value="42" required> ký tự mỗi câu</label>
+      <button id="split" disabled title="Chia câu dài thành nhiều phụ đề ngắn nối tiếp nhau, ưu tiên ngắt ở dấu câu. Một đoạn có thể dài hơn số này tối đa 15 ký tự để không bị cụt.">Tách câu</button>
       <button id="unsplit" hidden>Hoàn tác tách</button>
     </div>
     <div id="split-note" class="notice" hidden></div>

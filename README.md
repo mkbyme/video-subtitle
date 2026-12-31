@@ -180,7 +180,10 @@ Bấm **Quản lý name** để tạo và sửa (dạng bảng hoặc text), nh�
 
 ## Tách câu dài
 
-Bản dịch có câu quá dài thì đặt số ký tự tối đa mỗi câu (mặc định 42) dưới ô **Bản dịch** rồi bấm **Tách câu**. Câu dài được chia thành nhiều phụ đề ngắn nối tiếp nhau, ưu tiên cắt ở cuối câu và dấu phẩy; thời gian chia theo độ dài chữ. Câu đủ ngắn giữ nguyên nội dung và mốc thời gian.
+Bản dịch có câu quá dài thì đặt số ký tự mong muốn mỗi câu (mặc định 42) dưới ô **Bản dịch** rồi bấm **Tách câu**. Câu dài được chia thành nhiều phụ đề ngắn nối tiếp nhau, thời gian chia theo độ dài chữ. Câu đủ ngắn giữ nguyên nội dung và mốc thời gian.
+
+- Ưu tiên ngắt ở dấu câu: hết câu (`.` `?` `!` `…`) trước, rồi tới `,` `;` `:`, gạch ngang và ngoặc đóng. Chỉ ngắt giữa cụm từ khi không còn cách nào khác.
+- Để khỏi bị cụt, một đoạn có thể dài hơn số đã đặt khoảng một phần ba, nhiều nhất 15 ký tự (đặt 42 thì tối đa 56). Câu nằm trong mức này mà không có dấu câu thì giữ nguyên.
 
 - TTS đọc từng đoạn riêng nên có thể ngắt giọng ở chỗ tách.
 - Sau khi tách, số câu không còn khớp bản gốc nên chưa dùng được **Dịch lại nhanh**. Bấm **Hoàn tác tách** để trở về bản trước khi tách.
